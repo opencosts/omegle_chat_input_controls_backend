@@ -1,0 +1,80 @@
+# Stranger Chat Backend
+
+Node.js backend for anonymous random matching, live text chat, and WebRTC
+signaling used by the Stranger Chat React application. All matchmaking,
+presence, and socket rate-limit state is held in process memory; Redis is not
+required.
+
+## Requirements
+
+- Node.js 20 or newer
+- npm
+
+## Run locally
+
+1. Run `npm install`.
+2. Copy `.env.example` to `.env` and replace `JWT_SECRET` with a private,
+   randomly generated value of at least 32 characters.
+3. Run `npm run dev`.
+4. Start the React app with `npm run dev` from the frontend directory.
+
+The API listens on `http://localhost:3001` by default. The frontend's
+`.env.example` sets the HTTP API and Socket.IO URLs to this address.
+
+## Open on a phone
+
+1. Connect the phone and development computer to the same Wi-Fi network.
+2. Start the backend with `npm run dev`.
+3. Start the frontend with `npm run dev` from the React app directory. Vite
+   listens on `0.0.0.0:5173` and proxies the API and Socket.IO to the backend.
+4. On Windows, run `ipconfig` and find the computer's Wi-Fi IPv4 address.
+   Open `http://<computer-ip>:5173` on the phone (for example,
+   `http://192.168.1.24:5173`).
+5. If prompted, allow Node.js through Windows Defender Firewall on private
+   networks. The Vite frontend port 5173 must be reachable from the phone.
+
+The page and text chat work over local Wi-Fi. Mobile browsers require a secure
+HTTPS context before granting camera and microphone access; use HTTPS to test
+video. To use separate HTTPS tunnels, set `VITE_DIRECT_API=true` and configure
+`VITE_API_BASE_URL` and `VITE_SOCKET_URL` to the backend's reachable HTTPS
+origin. Add the frontend's HTTPS origin to `CLIENT_ORIGINS`, then restart both
+dev servers.
+
+## HTTP API
+
+- `GET /api/health` and `GET /api/health/live` report liveness.
+- `GET /api/health/ready` reports whether the in-process service is ready.
+- `POST /api/v1/sessions/guest` creates a short-lived anonymous JWT session.
+- `GET /api/v1/config` returns STUN and configured TURN servers; requires
+  `Authorization: Bearer <token>`.
+
+Responses use `{ success, message, data, meta }` on success. Errors return
+`{ success: false, message, error: { code } }`.
+
+## Socket.IO events
+
+Clients authenticate in the Socket.IO handshake with `auth: { token }`.
+
+- Client → server: `match:start`, `match:next`, `match:cancel`
+- Server → client: `match:waiting`, `match:found`, `match:ended`
+- Server → client: `presence:count` with the live guest-session count
+- Client → server: `chat:send` with `{ text }`
+- Server → client: `chat:message` with `{ id, text, sentAt }`
+- Client → server: `media:state` with `{ roomId, cameraEnabled }`
+- Server → matched peer: `media:state` with the same room-scoped camera state
+- Client/server relay: `webrtc:offer`, `webrtc:answer`,
+  `webrtc:ice-candidate`
+- Server → client: `server:error`
+
+Matchmaking and guest presence are held in memory and work only inside one
+backend process. Matches and waiting users are cleared when the server restarts;
+multiple backend instances will not share users or matches. Messages and
+signaling are relayed only to the currently matched peer; chat history is not
+persisted. WebRTC media flows peer-to-peer. Production deployments should
+configure `TURN_URLS` and `TURN_SHARED_SECRET` for clients behind restrictive
+NATs.
+
+## Tests
+
+Run `npm test`. Tests use the same in-memory matchmaking implementation as the
+server and require no external services.
