@@ -4,6 +4,11 @@ const environmentSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   CLIENT_ORIGINS: z.string().default('http://localhost:5173,http://127.0.0.1:5173'),
+  DATABASE_TYPE: z.enum(['mysql', 'mongo', 'mongodb']).default('mysql'),
+  MYSQL_URL: z.string().url()
+    .refine((value) => value.startsWith('mysql://'), 'MYSQL_URL must use the mysql:// scheme.')
+    .or(z.literal(''))
+    .default(''),
   JWT_SECRET: z.string().min(32),
   JWT_ISSUER: z.string().default('stranger-chat-api'),
   JWT_AUDIENCE: z.string().default('stranger-chat-client'),
@@ -16,12 +21,6 @@ const environmentSchema = z.object({
   MONGODB_DATABASE: z.string().default('stranger_chat'),
   IP_ENCRYPTION_KEY: z.string().default(''),
   GEOIP_DB_PATH: z.string().default(''),
-  OIDC_ISSUER_URL: z.string().url().or(z.literal('')).default(''),
-  OIDC_CLIENT_ID: z.string().default(''),
-  OIDC_CLIENT_SECRET: z.string().default(''),
-  OIDC_REDIRECT_URI: z.string().url().or(z.literal('')).default(''),
-  OIDC_ADMIN_CLAIM: z.string().default(''),
-  OIDC_ADMIN_VALUE: z.string().default(''),
 });
 
 function loadConfig(environment = process.env) {
@@ -47,28 +46,18 @@ function loadConfig(environment = process.env) {
     throw new Error('IP_ENCRYPTION_KEY must be a base64-encoded 32-byte key.');
   }
 
-  const oidcValues = [
-    config.OIDC_ISSUER_URL,
-    config.OIDC_CLIENT_ID,
-    config.OIDC_CLIENT_SECRET,
-    config.OIDC_REDIRECT_URI,
-    config.OIDC_ADMIN_CLAIM,
-    config.OIDC_ADMIN_VALUE,
-  ];
-  if (oidcValues.some(Boolean) && oidcValues.some((value) => !value)) {
-    throw new Error('OIDC issuer, client, redirect URI, admin claim, and admin value must be configured together.');
-  }
-  if (config.NODE_ENV === 'production' && oidcValues.every(Boolean)) {
-    if (new URL(config.OIDC_ISSUER_URL).protocol !== 'https:'
-      || new URL(config.OIDC_REDIRECT_URI).protocol !== 'https:') {
-      throw new Error('OIDC issuer and redirect URI must use HTTPS in production.');
-    }
-  }
+  const databaseType = config.DATABASE_TYPE === 'mongo' ? 'mongodb' : config.DATABASE_TYPE;
+  const databaseConfigured = databaseType === 'mysql'
+    ? Boolean(config.MYSQL_URL)
+    : Boolean(config.MONGODB_URI);
 
   return Object.freeze({
     nodeEnv: config.NODE_ENV,
     port: config.PORT,
     clientOrigins: config.CLIENT_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean),
+    databaseType,
+    databaseConfigured,
+    mysqlUrl: config.MYSQL_URL,
     jwtSecret: config.JWT_SECRET,
     jwtIssuer: config.JWT_ISSUER,
     jwtAudience: config.JWT_AUDIENCE,
@@ -83,14 +72,8 @@ function loadConfig(environment = process.env) {
       ? Buffer.from(config.IP_ENCRYPTION_KEY, 'base64')
       : null,
     geoIpDbPath: config.GEOIP_DB_PATH,
-    oidcIssuerUrl: config.OIDC_ISSUER_URL,
-    oidcClientId: config.OIDC_CLIENT_ID,
-    oidcClientSecret: config.OIDC_CLIENT_SECRET,
-    oidcRedirectUri: config.OIDC_REDIRECT_URI,
-    oidcAdminClaim: config.OIDC_ADMIN_CLAIM,
-    oidcAdminValue: config.OIDC_ADMIN_VALUE,
-    trackingConfigured: Boolean(config.MONGODB_URI && config.IP_ENCRYPTION_KEY),
-    adminAuthConfigured: oidcValues.every(Boolean),
+    trackingConfigured: Boolean(databaseConfigured && config.IP_ENCRYPTION_KEY),
+    adminAuthConfigured: databaseConfigured,
   });
 }
 

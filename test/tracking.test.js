@@ -5,6 +5,7 @@ const { createTrackingService } = require('../src/services/tracking.service');
 
 function matches(document, query) {
   return Object.entries(query).every(([key, expected]) => {
+    if (key === '$or') return expected.some((branch) => matches(document, branch));
     const actual = document[key];
     if (expected && typeof expected === 'object' && '$in' in expected) return expected.$in.includes(actual);
     if (expected && typeof expected === 'object' && '$gt' in expected) return actual > expected.$gt;
@@ -26,11 +27,13 @@ class MemoryCollection {
 
   async updateOne(query, update, options = {}) {
     let document = this.documents.find((entry) => matches(entry, query));
+    let inserted = false;
     if (!document && options.upsert) {
       document = { ...query };
       this.documents.push(document);
+      inserted = true;
     }
-    if (!document) return { modifiedCount: 0 };
+    if (!document) return { matchedCount: 0, modifiedCount: 0, upsertedCount: 0 };
     if (Array.isArray(update)) {
       const values = update[0].$set;
       if (Object.hasOwn(values, 'activeConnections')) {
@@ -39,7 +42,7 @@ class MemoryCollection {
       }
       if (values.lastSeenAt) document.lastSeenAt = values.lastSeenAt;
       if (values.expiresAt) document.expiresAt = values.expiresAt;
-      return { modifiedCount: 1 };
+      return { matchedCount: 1, modifiedCount: 1, upsertedCount: 0 };
     }
     if (update.$setOnInsert && options.upsert && !document.__inserted) {
       Object.assign(document, update.$setOnInsert);
@@ -52,7 +55,11 @@ class MemoryCollection {
       });
     }
     if (update.$unset) Object.keys(update.$unset).forEach((key) => delete document[key]);
-    return { modifiedCount: 1, upsertedCount: 0 };
+    return {
+      matchedCount: inserted ? 0 : 1,
+      modifiedCount: 1,
+      upsertedCount: Number(inserted),
+    };
   }
 
   async insertOne(document) {
@@ -147,9 +154,16 @@ test('opted-in tracking encrypts IPs and stores idempotent conversation metadata
   const config = { trackingConfigured: true, ipEncryptionKey: encryptionKey };
   const tracking = createTrackingService({
     config,
-    mongo: { getDatabase: async () => database },
+    database: { getDatabase: async () => database },
     privateData,
-    geoIp: { lookup: async () => null },
+    geoIp: {
+      lookup: async () => ({
+        latitude: 37.5,
+        longitude: -122.4,
+        accuracyRadiusKm: 25,
+        country: 'Example Country',
+      }),
+    },
     logger: { error() {} },
   });
 
@@ -172,6 +186,10 @@ test('opted-in tracking encrypts IPs and stores idempotent conversation metadata
   assert.equal(privateData.decryptIp(storedUser.encryptedIp), '203.0.113.7');
   assert.equal(storedUser.browser, 'Chrome');
   assert.equal(storedUser.deviceType, 'desktop');
+  assert.deepEqual(await tracking.getConsent('guest-one'), { trackingAvailable: true, granted: true });
+  const ipLocations = await database.collection('user_locations').find({ userId: 'guest-one' }).toArray();
+  assert.equal(ipLocations.length, 1);
+  assert.equal(ipLocations[0].source, 'ip-approximate');
 
   await tracking.recordConversationStarted({
     roomId: 'room-one',
@@ -234,12 +252,53 @@ test('IP values are authenticated ciphertext and normalized only when valid', ()
   assert.throws(() => service.decryptIp(modified));
 });
 
+test('stranger connection records require both users to opt in and are removed when consent is revoked', async () => {
+  const database = createMemoryDatabase();
+  const encryptionKey = Buffer.alloc(32, 5);
+  const privateData = createPrivateDataService(encryptionKey);
+  const tracking = createTrackingService({
+    config: { trackingConfigured: true, ipEncryptionKey: encryptionKey },
+    database: { getDatabase: async () => database },
+    privateData,
+    geoIp: { lookup: async () => ({ city: 'Example City', country: 'Example Country' }) },
+    logger: { error() {} },
+  });
+  const sockets = [
+    { id: 'socket-a', data: { guestId: 'guest-a' }, handshake: { address: '203.0.113.1', headers: {} } },
+    { id: 'socket-b', data: { guestId: 'guest-b' }, handshake: { address: '203.0.113.2', headers: {} } },
+  ];
+  await Promise.all(sockets.map((socket) => tracking.updateConsent(socket.data.guestId, true)));
+  sockets.forEach((socket) => tracking.registerSocket(socket));
+  await Promise.all(sockets.map((socket) => tracking.recordConnected(socket)));
+
+  await tracking.recordConversationStarted({
+    roomId: 'room-consented',
+    userIds: ['guest-a', 'guest-b'],
+    type: 'video',
+  });
+  const connection = await database.collection('strangers').findOne({ connectionId: 'room-consented' });
+  assert.equal(connection.userAId, 'guest-a');
+  assert.equal(connection.userBId, 'guest-b');
+  assert.notEqual(connection.userAIp.value, '203.0.113.1');
+  assert.equal(privateData.decryptIp(connection.userAIp), '203.0.113.1');
+  assert.equal(connection.userALocation.city, 'Example City');
+
+  await tracking.recordConversationEnded('room-consented', 'peer-disconnected');
+  const completed = await database.collection('strangers').findOne({ connectionId: 'room-consented' });
+  assert.equal(completed.status, 'completed');
+  assert.ok(completed.endedAt instanceof Date);
+
+  await tracking.updateConsent('guest-a', false);
+  assert.equal(await database.collection('strangers').findOne({ connectionId: 'room-consented' }), null);
+  sockets.forEach((socket) => tracking.unregisterSocket(socket));
+});
+
 test('multiple tabs keep presence online until the final consented socket disconnects', async () => {
   const database = createMemoryDatabase();
   const encryptionKey = Buffer.alloc(32, 7);
   const tracking = createTrackingService({
     config: { trackingConfigured: true, ipEncryptionKey: encryptionKey },
-    mongo: { getDatabase: async () => database },
+    database: { getDatabase: async () => database },
     privateData: createPrivateDataService(encryptionKey),
     geoIp: { lookup: async () => null },
     logger: { error() {} },

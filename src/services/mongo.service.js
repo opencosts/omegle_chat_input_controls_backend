@@ -1,4 +1,5 @@
 const { MongoClient } = require('mongodb');
+const { recoverPersistentData } = require('./databaseRecovery.service');
 
 function createMongoService(config) {
   let client;
@@ -55,91 +56,18 @@ function createMongoService(config) {
               { key: { timestamp: -1 }, name: 'admin_audit_date' },
               { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: 'admin_audit_retention' },
             ]),
+            database.collection('admin_users').createIndexes([
+              { key: { username: 1 }, unique: true, name: 'admin_users_username' },
+            ]),
+            database.collection('strangers').createIndexes([
+              { key: { connectionId: 1 }, unique: true, name: 'strangers_connection_id' },
+              { key: { userAId: 1, connectedAt: -1 }, name: 'strangers_user_a_date' },
+              { key: { userBId: 1, connectedAt: -1 }, name: 'strangers_user_b_date' },
+              { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: 'strangers_retention' },
+            ]),
           ]);
 
-          const recoveredAt = new Date();
-          await database.collection('user_sessions').updateMany(
-            { disconnectedAt: { $exists: false } },
-            [{
-              $set: {
-                disconnectedAt: recoveredAt,
-                disconnectReason: 'server-restart',
-                expiresAt: {
-                  $dateAdd: {
-                    startDate: '$lastSeenAt',
-                    unit: 'day',
-                    amount: 30,
-                  },
-                },
-              },
-            }],
-          );
-          await database.collection('users').updateMany(
-            { activeConnections: { $gt: 0 } },
-            [{
-              $set: {
-                activeConnections: 0,
-                isOnline: false,
-                expiresAt: {
-                  $dateAdd: {
-                    startDate: '$lastSeenAt',
-                    unit: 'day',
-                    amount: 30,
-                  },
-                },
-              },
-            }],
-          );
-
-          const openConversations = await database.collection('conversations')
-            .find({ status: 'active' })
-            .project({ startedAt: 1 })
-            .toArray();
-          if (openConversations.length) {
-            const expiresAt = new Date(recoveredAt.getTime() + 90 * 24 * 60 * 60 * 1000);
-            await database.collection('conversations').bulkWrite(openConversations.map((conversation) => ({
-              updateOne: {
-                filter: { _id: conversation._id, status: 'active' },
-                update: [{
-                  $set: {
-                    endedAt: recoveredAt,
-                    status: 'interrupted',
-                    endReason: 'server-restart',
-                    durationMs: { $max: [0, { $subtract: [recoveredAt, '$startedAt'] }] },
-                    expiresAt,
-                  },
-                }],
-              },
-            })));
-            const openConversationIds = openConversations.map((conversation) => conversation._id);
-            await database.collection('conversation_participants').updateMany(
-              { conversationId: { $in: openConversationIds } },
-              { $set: { expiresAt: new Date(recoveredAt.getTime() + 30 * 24 * 60 * 60 * 1000) } },
-            );
-            const participants = await database.collection('conversation_participants')
-              .find({ conversationId: { $in: openConversationIds } })
-              .project({ conversationId: 1, userId: 1 })
-              .toArray();
-            const conversationMap = new Map(openConversations.map((conversation) => [conversation._id, conversation]));
-            const durationByUser = new Map();
-            for (const participant of participants) {
-              const conversation = conversationMap.get(participant.conversationId);
-              if (!conversation) continue;
-              const durationMs = Math.max(0, recoveredAt.getTime() - conversation.startedAt.getTime());
-              durationByUser.set(
-                participant.userId,
-                (durationByUser.get(participant.userId) || 0) + durationMs,
-              );
-            }
-            if (durationByUser.size) {
-              await database.collection('users').bulkWrite([...durationByUser].map(([userId, durationMs]) => ({
-                updateOne: {
-                  filter: { userId },
-                  update: { $inc: { totalConversationDurationMs: durationMs } },
-                },
-              })));
-            }
-          }
+          await recoverPersistentData(database);
           return database;
         })
         .catch((error) => {

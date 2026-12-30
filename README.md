@@ -21,6 +21,27 @@ required.
 The API listens on `http://localhost:3001` by default. The frontend's
 `.env.example` sets the HTTP API and Socket.IO URLs to this address.
 
+## Database
+
+The provider is selected with `DATABASE_TYPE` (`mysql` or `mongodb`; `mongo` is
+also accepted); it defaults to `mysql`. Set `MYSQL_URL` to a connection URL such as
+`mysql://user:password@localhost:3306/stranger_chat`. The database itself must
+already exist. On startup, the backend creates its tables automatically.
+
+The MySQL provider stores the existing records as JSON documents in separate
+MySQL tables, preserving the current consent, tracking, and admin behavior.
+Changing `DATABASE_TYPE` selects a provider; it does not copy data between
+databases. To use MongoDB, set `DATABASE_TYPE=mongodb`, `MONGODB_URI`, and
+`MONGODB_DATABASE`.
+
+If no connection URL is configured, chat still runs but persistent tracking and
+admin data are unavailable. Activity tracking additionally requires
+`IP_ENCRYPTION_KEY`. Admins sign in with a username and password stored in the
+separate `admin_users` collection/table; passwords are bcrypt-hashed and admin
+sessions use secure HTTP-only cookies. IP geolocation uses a local MaxMind
+GeoLite2-City database configured with `GEOIP_DB_PATH`; IPs are not sent to an
+external geolocation provider.
+
 ## Open on a phone
 
 1. Connect the phone and development computer to the same Wi-Fi network.

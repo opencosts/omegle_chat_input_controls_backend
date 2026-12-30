@@ -13,7 +13,7 @@ function createApp({
   tokenService,
   iceConfigService,
   logger,
-  mongo,
+  database,
   tracking,
   adminAuth,
   adminData,
@@ -86,9 +86,9 @@ function createApp({
     const { createAdminAuthRouter } = require('./routes/adminAuth.routes');
     app.use('/api/v1/admin/auth', createAdminAuthRouter({ config, adminAuth }));
   }
-  if (mongo && adminAuth && adminData) {
+  if (database && adminAuth && adminData) {
     const { createAdminRouter } = require('./routes/admin.routes');
-    app.use('/api/v1/admin', createAdminRouter({ mongo, adminAuth, adminData }));
+    app.use('/api/v1/admin', createAdminRouter({ database, adminAuth, adminData }));
   }
 
   app.use((_request, _response, next) => {

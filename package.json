@@ -12,6 +12,7 @@
     "test:watch": "node --test --watch"
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
@@ -20,7 +21,7 @@
     "jsonwebtoken": "^9.0.2",
     "maxmind": "^5.1.1",
     "mongodb": "^8.0.0",
-    "openid-client": "^6.9.1",
+    "mysql2": "^3.27.0",
     "pino": "^9.6.0",
     "socket.io": "^4.8.1",
     "zod": "^4.6.7"

@@ -1,9 +1,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const bcrypt = require('bcryptjs');
 const { loadConfig } = require('../src/config/env');
 const { createAdminAuthService } = require('../src/services/adminAuth.service');
 
-test('admin authentication fails closed until MongoDB and OIDC are configured', () => {
+test('admin authentication fails closed when database storage is not configured', () => {
   const config = loadConfig({
     NODE_ENV: 'test',
     JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
@@ -16,4 +17,56 @@ test('admin authentication fails closed until MongoDB and OIDC are configured', 
   adminAuth.requireAdmin({}, {}, (nextError) => { error = nextError; });
   assert.equal(error.statusCode, 503);
   assert.equal(error.code, 'ADMIN_AUTH_UNAVAILABLE');
+});
+
+test('admin username/password login creates a signed cookie session', async () => {
+  const config = loadConfig({
+    NODE_ENV: 'test',
+    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
+    MYSQL_URL: 'mysql://user:password@localhost:3306/stranger_chat',
+  });
+  const password = 'test-admin-password';
+  const admin = {
+    username: 'admin',
+    passwordHash: await bcrypt.hash(password, 4),
+    isActive: true,
+  };
+  const audits = [];
+  const database = {
+    configured: true,
+    async getDatabase() {
+      return {
+        collection(name) {
+          if (name === 'admin_users') {
+            return {
+              async findOne() { return admin; },
+              async updateOne(_filter, update) { Object.assign(admin, update.$set); },
+            };
+          }
+          return { async insertOne(entry) { audits.push(entry); } };
+        },
+      };
+    },
+  };
+  const adminAuth = createAdminAuthService(config, database);
+  const headers = [];
+  const response = {
+    append(name, value) { headers.push([name, value]); },
+    set() {},
+  };
+
+  await assert.rejects(
+    adminAuth.login({ username: 'admin', password: 'incorrect' }, response),
+    { statusCode: 401, code: 'ADMIN_CREDENTIALS_INVALID' },
+  );
+  const session = await adminAuth.login({ username: 'admin', password }, response);
+  assert.deepEqual(session, { username: 'admin' });
+  assert.equal(admin.lastLoginAt instanceof Date, true);
+  assert.equal(audits[0].action, 'admin:login');
+
+  const cookie = headers.find(([, value]) => value.includes('admin_session='));
+  assert.ok(cookie);
+  const token = decodeURIComponent(cookie[1].match(/admin_session=([^;]+)/)[1]);
+  const request = { get: () => `admin_session=${token}` };
+  assert.deepEqual(adminAuth.verifySession(request), { subject: 'admin', username: 'admin' });
 });

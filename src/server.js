@@ -7,7 +7,7 @@ const { createApp } = require('./app');
 const { createGuestTokenService } = require('./services/guestToken.service');
 const { createIceConfigService } = require('./services/iceConfig.service');
 const { createMatchmakingService } = require('./services/matchmaking.service');
-const { createMongoService } = require('./services/mongo.service');
+const { createDatabaseService } = require('./services/database.service');
 const { createPrivateDataService } = require('./services/privateData.service');
 const { createGeoIpService } = require('./services/geoIp.service');
 const { createTrackingService } = require('./services/tracking.service');
@@ -21,19 +21,19 @@ async function startServer() {
   const tokenService = createGuestTokenService(config);
   const iceConfigService = createIceConfigService(config);
   const matchmaking = createMatchmakingService();
-  const mongo = createMongoService(config);
+  const database = createDatabaseService(config, logger);
   const privateData = createPrivateDataService(config.ipEncryptionKey);
   const geoIp = createGeoIpService(config);
-  const tracking = createTrackingService({ config, mongo, privateData, geoIp, logger });
-  const adminAuth = createAdminAuthService(config, mongo);
-  const adminData = createAdminDataService({ mongo, privateData, tracking, config });
+  const tracking = createTrackingService({ config, database, privateData, geoIp, logger });
+  const adminAuth = createAdminAuthService(config, database);
+  const adminData = createAdminDataService({ database, privateData, tracking, config });
 
-  if (mongo.configured) {
+  if (database.configured) {
     try {
-      await mongo.getDatabase();
-      logger.info('MongoDB is connected and admin data indexes are ready');
+      await database.getDatabase();
+      logger.info({ databaseType: config.databaseType }, 'Database is connected and ready');
     } catch (error) {
-      logger.error({ err: error }, 'MongoDB is unavailable; admin APIs will fail closed until storage recovers');
+      logger.error({ err: error, databaseType: config.databaseType }, 'Database is unavailable; admin APIs will fail closed until storage recovers');
     }
   }
   if (config.geoIpDbPath) {
@@ -50,7 +50,7 @@ async function startServer() {
     tokenService,
     iceConfigService,
     logger,
-    mongo,
+    database,
     tracking,
     adminAuth,
     adminData,
@@ -76,7 +76,7 @@ async function startServer() {
     shutdownStarted = true;
     logger.info({ signal }, 'Shutting down');
     await new Promise((resolve) => io.close(resolve));
-    await mongo.close();
+    await database.close();
   }
 
   process.once('SIGINT', () => {

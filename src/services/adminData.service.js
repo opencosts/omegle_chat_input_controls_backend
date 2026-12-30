@@ -6,9 +6,9 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function createAdminDataService({ mongo, privateData, tracking, config }) {
+function createAdminDataService({ database: databaseService, privateData, tracking, config }) {
   async function database() {
-    const db = await mongo.getDatabase();
+    const db = await databaseService.getDatabase();
     if (!db) throw new HttpError(503, 'Admin data storage is not configured.', 'ADMIN_DATA_UNAVAILABLE');
     return db;
   }
@@ -61,6 +61,7 @@ function createAdminDataService({ mongo, privateData, tracking, config }) {
       totalVideoCalls,
       totalTextConversations,
       totalCompletedCalls,
+      totalStrangerConnections,
       durationSummary,
       uniqueIpHashes,
       dailyActiveUsers,
@@ -73,6 +74,7 @@ function createAdminDataService({ mongo, privateData, tracking, config }) {
       conversationCollection.countDocuments({ ...range, type: 'video' }),
       conversationCollection.countDocuments({ ...range, type: 'text' }),
       conversationCollection.countDocuments({ ...range, type: 'video', status: 'completed' }),
+      db.collection('strangers').countDocuments({ ...dateFilter(from, to, 'connectedAt') }),
       conversationCollection.aggregate([
         { $match: { ...range, type: 'video', status: 'completed' } },
         { $group: { _id: null, durationMs: { $sum: '$durationMs' }, averageMs: { $avg: '$durationMs' } } },
@@ -107,6 +109,7 @@ function createAdminDataService({ mongo, privateData, tracking, config }) {
       totalVideoCalls,
       totalTextConversations,
       totalCompletedCalls,
+      totalStrangerConnections,
       totalCallDurationMs: duration.durationMs || 0,
       averageCallDurationMs: Math.round(duration.averageMs || 0),
       uniqueIpAddresses: uniqueIpHashes[0]?.count || 0,
@@ -136,15 +139,79 @@ function createAdminDataService({ mongo, privateData, tracking, config }) {
 
     const [users, total] = await Promise.all([
       db.collection('users').find(filter, {
-        projection: { ipHash: 0 },
+        projection: { ipHash: 0, gpsLocation: 0 },
       }).sort({ lastSeenAt: -1 }).skip((page - 1) * limit).limit(limit).toArray(),
       db.collection('users').countDocuments(filter),
     ]);
+    const userIds = users.map((user) => user.userId);
+    const connections = userIds.length
+      ? await db.collection('strangers').find({
+        $or: [{ userAId: { $in: userIds } }, { userBId: { $in: userIds } }],
+      }).project({ userAId: 1, userBId: 1 }).toArray()
+      : [];
+    const peersByUser = new Map(userIds.map((userId) => [userId, new Set()]));
+    for (const connection of connections) {
+      if (peersByUser.has(connection.userAId) && connection.userBId !== connection.userAId) {
+        peersByUser.get(connection.userAId).add(connection.userBId);
+      }
+      if (peersByUser.has(connection.userBId) && connection.userAId !== connection.userBId) {
+        peersByUser.get(connection.userBId).add(connection.userAId);
+      }
+    }
     return {
       items: users.map((user) => ({
         ...user,
         ipAddress: tracking.decryptIp(user.encryptedIp),
+        distinctStrangers: peersByUser.get(user.userId)?.size || 0,
         encryptedIp: undefined,
+      })),
+      page,
+      limit,
+      total,
+      pages: Math.ceil(total / limit),
+    };
+  }
+
+  async function listStrangers({ userId, from, to, page, limit }) {
+    const db = await database();
+    const filter = dateFilter(from, to, 'connectedAt');
+    if (userId) {
+      filter.$or = [{ userAId: userId }, { userBId: userId }];
+    }
+    const [connections, total] = await Promise.all([
+      db.collection('strangers').find(filter).sort({ connectedAt: -1 })
+        .skip((page - 1) * limit).limit(limit).toArray(),
+      db.collection('strangers').countDocuments(filter),
+    ]);
+    const userIds = [...new Set(connections.flatMap((connection) => [
+      connection.userAId,
+      connection.userBId,
+    ]))];
+    const users = userIds.length
+      ? await db.collection('users').find({ userId: { $in: userIds } })
+        .project({ userId: 1, displayName: 1 }).toArray()
+      : [];
+    const userNames = new Map(users.map((user) => [user.userId, user.displayName || 'Anonymous guest']));
+    return {
+      items: connections.map((connection) => ({
+        connectionId: connection.connectionId,
+        type: connection.type,
+        connectedAt: connection.connectedAt,
+        endedAt: connection.endedAt || null,
+        status: connection.status,
+        durationMs: connection.durationMs ?? null,
+        userA: {
+          userId: connection.userAId,
+          name: userNames.get(connection.userAId) || 'Anonymous guest',
+          ipAddress: tracking.decryptIp(connection.userAIp),
+          location: connection.userALocation || null,
+        },
+        userB: {
+          userId: connection.userBId,
+          name: userNames.get(connection.userBId) || 'Anonymous guest',
+          ipAddress: tracking.decryptIp(connection.userBIp),
+          location: connection.userBLocation || null,
+        },
       })),
       page,
       limit,
@@ -202,14 +269,21 @@ function createAdminDataService({ mongo, privateData, tracking, config }) {
 
   async function getUser(userId) {
     const db = await database();
-    const user = await db.collection('users').findOne({ userId }, { projection: { ipHash: 0 } });
+    const user = await db.collection('users').findOne({ userId }, { projection: { ipHash: 0, gpsLocation: 0 } });
     if (!user) throw new HttpError(404, 'User record was not found.', 'USER_NOT_FOUND');
     const sessions = await db.collection('user_sessions').find({ userId })
       .sort({ connectedAt: -1 }).limit(20).toArray();
+    const connections = await db.collection('strangers').find({
+      $or: [{ userAId: userId }, { userBId: userId }],
+    }).project({ userAId: 1, userBId: 1 }).toArray();
+    const distinctStrangers = new Set(connections.map((connection) => (
+      connection.userAId === userId ? connection.userBId : connection.userAId
+    )));
     return {
       ...user,
       ipAddress: tracking.decryptIp(user.encryptedIp),
       encryptedIp: undefined,
+      distinctStrangers: distinctStrangers.size,
       sessions: sessions.map((session) => ({
         ...session,
         ipAddress: tracking.decryptIp(session.encryptedIp),
@@ -218,12 +292,14 @@ function createAdminDataService({ mongo, privateData, tracking, config }) {
     };
   }
 
-  async function listLocations({ page, limit }) {
+  async function listLocations({ page, limit, userId }) {
     const db = await database();
     const filter = {
+      source: 'ip-approximate',
       coordinates: { $type: 'object' },
       expiresAt: { $gt: new Date() },
     };
+    if (userId) filter.userId = userId;
     const [locations, total] = await Promise.all([
       db.collection('user_locations').find(filter).sort({ updatedAt: -1 })
         .skip((page - 1) * limit).limit(limit).toArray(),
@@ -298,7 +374,7 @@ function createAdminDataService({ mongo, privateData, tracking, config }) {
   async function getSettings() {
     return {
       trackingEnabled: tracking.configured,
-      adminAuthEnabled: config.adminAuthConfigured && mongo.configured,
+      adminAuthEnabled: config.adminAuthConfigured && databaseService.configured,
       geoIpEnabled: Boolean(config.geoIpDbPath),
       identifiableRetentionDays: IDENTIFIABLE_RETENTION_MS / DAY_MS,
       conversationRetentionDays: 90,
@@ -311,6 +387,7 @@ function createAdminDataService({ mongo, privateData, tracking, config }) {
   return {
     getDashboard,
     listUsers,
+    listStrangers,
     listConversations,
     getConversation,
     listActivity,

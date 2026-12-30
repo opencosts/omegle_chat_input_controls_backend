@@ -1,6 +1,18 @@
 const express = require('express');
 const { rateLimit } = require('express-rate-limit');
+const { z } = require('zod');
 const { HttpError } = require('../utils/httpError');
+
+const credentialsSchema = z.object({
+  username: z.string().trim().min(1).max(128),
+  password: z.string().min(1).max(200),
+}).strict();
+
+function asyncRoute(handler) {
+  return (request, response, next) => {
+    Promise.resolve(handler(request, response)).catch(next);
+  };
+}
 
 function requireSameOrigin(config) {
   return function sameOrigin(request, _response, next) {
@@ -35,17 +47,18 @@ function createAdminAuthRouter({ config, adminAuth }) {
       meta: {},
     });
   });
-  router.get('/login', loginRateLimit, (request, response, next) => {
-    adminAuth.beginLogin(request, response).catch(next);
-  });
-  router.get('/callback', (request, response, next) => {
-    adminAuth.completeLogin(request, response).catch(next);
-  });
-  router.post('/logout', requireSameOrigin(config), adminAuth.requireAdmin, (request, response, next) => {
-    adminAuth.recordAudit(request.admin.subject, 'admin:logout')
-      .then(() => adminAuth.logout(request, response))
-      .catch(next);
-  });
+  router.post('/login', requireSameOrigin(config), loginRateLimit, asyncRoute(async (request, response) => {
+    const parsed = credentialsSchema.safeParse(request.body);
+    if (!parsed.success) {
+      throw new HttpError(400, 'Enter a valid username and password.', 'INVALID_ADMIN_CREDENTIALS');
+    }
+    response.json({ success: true, data: await adminAuth.login(parsed.data, response), meta: {} });
+  }));
+  router.post('/logout', requireSameOrigin(config), adminAuth.requireAdmin, asyncRoute(async (request, response) => {
+    adminAuth.logout(request, response);
+    await adminAuth.recordAudit(request.admin.subject, 'admin:logout');
+    response.status(204).end();
+  }));
   return router;
 }
 

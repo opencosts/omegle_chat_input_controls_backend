@@ -5,11 +5,6 @@ const { createGuestAuthMiddleware } = require('../middlewares/auth.middleware');
 const { HttpError } = require('../utils/httpError');
 
 const consentSchema = z.object({ activityTracking: z.boolean() }).strict();
-const locationSchema = z.object({
-  latitude: z.number().min(-90).max(90),
-  longitude: z.number().min(-180).max(180),
-  accuracy: z.number().finite().positive().max(50_000),
-}).strict();
 
 function createPrivacyRouter({ tokenService, tracking }) {
   const router = express.Router();
@@ -31,7 +26,6 @@ function createPrivacyRouter({ tokenService, tracking }) {
         conversationRetentionDays: 90,
         messageContentStored: false,
         audioVideoStored: false,
-        gpsRequiresExplicitPermission: true,
       },
       meta: {},
     });
@@ -55,29 +49,6 @@ function createPrivacyRouter({ tokenService, tracking }) {
     try {
       const result = await tracking.updateConsent(request.guest.sub, parsed.data.activityTracking);
       response.json({ success: true, data: result, meta: {} });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.post('/location', requireGuestSession, privacyRateLimit, async (request, response, next) => {
-    const parsed = locationSchema.safeParse(request.body);
-    if (!parsed.success) {
-      next(new HttpError(400, 'The shared location is invalid.', 'INVALID_LOCATION'));
-      return;
-    }
-    try {
-      await tracking.saveBrowserLocation(request.guest.sub, parsed.data);
-      response.status(201).json({ success: true, data: { saved: true }, meta: {} });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.delete('/location', requireGuestSession, privacyRateLimit, async (request, response, next) => {
-    try {
-      await tracking.removeBrowserLocation(request.guest.sub);
-      response.status(204).end();
     } catch (error) {
       next(error);
     }

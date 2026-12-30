@@ -11,11 +11,22 @@ const listQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 }).strict();
+const strangerListQuerySchema = z.object({
+  userId: z.string().trim().min(1).max(128).optional(),
+  from: dateSchema,
+  to: dateSchema,
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+}).strict();
 const dateRangeSchema = z.object({ from: dateSchema, to: dateSchema }).strict();
 const paginationSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(500).default(100),
 }).strict();
+const locationListQuerySchema = paginationSchema.extend({
+  userId: z.string().trim().min(1).max(128).optional(),
+  source: z.enum(['ip-approximate']).optional(),
+});
 
 function parseQuery(schema, request) {
   const result = schema.safeParse(request.query);
@@ -32,7 +43,7 @@ function asyncRoute(handler) {
   };
 }
 
-function createAdminRouter({ mongo, adminAuth, adminData }) {
+function createAdminRouter({ database, adminAuth, adminData }) {
   const router = express.Router();
   router.use(adminAuth.requireAdmin);
   router.use(rateLimit({
@@ -43,11 +54,11 @@ function createAdminRouter({ mongo, adminAuth, adminData }) {
   }));
   router.use((request, _response, next) => {
     (async () => {
-      const database = await mongo.getDatabase();
-      if (!database) throw new HttpError(503, 'Admin data storage is not configured.', 'ADMIN_DATA_UNAVAILABLE');
+      const db = await database.getDatabase();
+      if (!db) throw new HttpError(503, 'Admin data storage is not configured.', 'ADMIN_DATA_UNAVAILABLE');
       const now = new Date();
-      const target = request.path.match(/^\/(?:users|conversations)\/([^/]+)/);
-      await database.collection('admin_audit_logs').insertOne({
+      const target = request.path.match(/^\/(?:users|conversations|strangers)\/([^/]+)/);
+      await db.collection('admin_audit_logs').insertOne({
         adminId: request.admin.subject,
         action: `${request.method} ${request.path}`,
         targetId: target ? target[1] : null,
@@ -74,6 +85,10 @@ function createAdminRouter({ mongo, adminAuth, adminData }) {
     if (request.params.id.length > 128) throw new HttpError(400, 'The user ID is invalid.', 'INVALID_USER_ID');
     response.json({ success: true, data: await adminData.getUser(request.params.id), meta: {} });
   }));
+  router.get('/strangers', asyncRoute(async (request, response) => {
+    const query = parseQuery(strangerListQuerySchema, request);
+    response.json({ success: true, data: await adminData.listStrangers(query), meta: {} });
+  }));
   router.get('/conversations', asyncRoute(async (request, response) => {
     const query = parseQuery(listQuerySchema, request);
     response.json({ success: true, data: await adminData.listConversations(query), meta: {} });
@@ -83,7 +98,7 @@ function createAdminRouter({ mongo, adminAuth, adminData }) {
     response.json({ success: true, data: await adminData.getConversation(request.params.id), meta: {} });
   }));
   router.get('/locations', asyncRoute(async (request, response) => {
-    const query = parseQuery(paginationSchema, request);
+    const query = parseQuery(locationListQuerySchema, request);
     response.json({ success: true, data: await adminData.listLocations(query), meta: {} });
   }));
   router.get('/analytics', asyncRoute(async (request, response) => {

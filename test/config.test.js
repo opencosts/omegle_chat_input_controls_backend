@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { loadConfig } = require('../src/config/env');
 const { createIceConfigService } = require('../src/services/iceConfig.service');
 const { isAllowedOrigin } = require('../src/utils/allowedOrigin');
+const { createDatabaseService } = require('../src/services/database.service');
 
 test('environment config applies safe defaults and ignores legacy Redis settings', () => {
   const config = loadConfig({
@@ -10,6 +11,8 @@ test('environment config applies safe defaults and ignores legacy Redis settings
     JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
   });
   assert.equal(config.port, 3001);
+  assert.equal(config.databaseType, 'mysql');
+  assert.equal(config.databaseConfigured, false);
   assert.equal(config.trackingConfigured, false);
   assert.equal(config.adminAuthConfigured, false);
   assert.throws(() => loadConfig({ NODE_ENV: 'test' }), /JWT_SECRET/);
@@ -19,26 +22,49 @@ test('environment config applies safe defaults and ignores legacy Redis settings
     REDIS_URL: 'redis://127.0.0.1:6379',
   });
   assert.equal(configWithLegacySetting.port, 3001);
+  const mysqlConfig = loadConfig({
+    NODE_ENV: 'test',
+    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
+    MYSQL_URL: 'mysql://user:password@localhost:3306/stranger_chat',
+    IP_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64'),
+  });
+  assert.equal(mysqlConfig.databaseConfigured, true);
+  assert.equal(mysqlConfig.trackingConfigured, true);
+  assert.equal(mysqlConfig.adminAuthConfigured, true);
+  const mysqlService = createDatabaseService(mysqlConfig);
+  assert.equal(mysqlService.configured, true);
+  assert.equal(createDatabaseService(config).configured, false);
+  const mongoConfig = loadConfig({
+    NODE_ENV: 'test',
+    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
+    DATABASE_TYPE: 'mongodb',
+    MONGODB_URI: 'mongodb://localhost:27017',
+  });
+  assert.equal(mongoConfig.databaseType, 'mongodb');
+  assert.equal(mongoConfig.databaseConfigured, true);
+  assert.equal(createDatabaseService(mongoConfig).configured, true);
+  const mongoAliasConfig = loadConfig({
+    NODE_ENV: 'test',
+    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
+    DATABASE_TYPE: 'mongo',
+    MONGODB_URI: 'mongodb://localhost:27017',
+  });
+  assert.equal(mongoAliasConfig.databaseType, 'mongodb');
+  assert.throws(() => loadConfig({
+    NODE_ENV: 'test',
+    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
+    MYSQL_URL: 'https://example.com/database',
+  }), /MYSQL_URL/);
+  assert.throws(() => loadConfig({
+    NODE_ENV: 'test',
+    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
+    DATABASE_TYPE: 'postgres',
+  }), /DATABASE_TYPE/);
   assert.throws(() => loadConfig({
     NODE_ENV: 'test',
     JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
     TURN_URLS: 'turn:turn.example:3478',
   }), /configured together/);
-  assert.throws(() => loadConfig({
-    NODE_ENV: 'test',
-    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
-    OIDC_ISSUER_URL: 'https://identity.example',
-  }), /configured together/);
-  assert.throws(() => loadConfig({
-    NODE_ENV: 'production',
-    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
-    OIDC_ISSUER_URL: 'http://identity.example',
-    OIDC_CLIENT_ID: 'admin-console',
-    OIDC_CLIENT_SECRET: 'test-secret',
-    OIDC_REDIRECT_URI: 'http://localhost:3001/api/v1/admin/auth/callback',
-    OIDC_ADMIN_CLAIM: 'groups',
-    OIDC_ADMIN_VALUE: 'chat-admin',
-  }), /HTTPS/);
 });
 
 test('TURN credentials are short-lived and signed per guest', () => {

@@ -22,7 +22,7 @@ function readUserAgent(userAgent = '') {
   return { browser, operatingSystem, deviceType };
 }
 
-function createTrackingService({ config, mongo, privateData, geoIp, logger }) {
+function createTrackingService({ config, database, privateData, geoIp, logger }) {
   const connectedSockets = new Map();
   const activeConversationParticipants = new Map();
   const pendingOperations = new Map();
@@ -48,7 +48,7 @@ function createTrackingService({ config, mongo, privateData, geoIp, logger }) {
 
   async function getDatabase() {
     if (!config.trackingConfigured) return null;
-    return mongo.getDatabase();
+    return database.getDatabase();
   }
 
   async function upsertOne(collection, filter, update) {
@@ -141,6 +141,9 @@ function createTrackingService({ config, mongo, privateData, geoIp, logger }) {
         database.collection('activity_logs').deleteMany({ userId }),
         database.collection('user_locations').deleteMany({ userId }),
         database.collection('conversation_participants').deleteMany({ userId }),
+        database.collection('strangers').deleteMany({
+          $or: [{ userAId: userId }, { userBId: userId }],
+        }),
         database.collection('admin_audit_logs').deleteMany({ targetId: userId }),
       ]);
       if (conversationIds.length) {
@@ -189,17 +192,9 @@ function createTrackingService({ config, mongo, privateData, geoIp, logger }) {
   async function getConsent(userId) {
     const database = await getDatabase();
     if (!database) return { trackingAvailable: false, granted: false };
-    const granted = await hasConsent(database, userId);
-    const location = granted
-      ? await database.collection('user_locations').findOne(
-        { userId, source: 'browser-gps' },
-        { projection: { _id: 1 } },
-      )
-      : null;
     return {
       trackingAvailable: true,
-      granted,
-      locationShared: Boolean(location),
+      granted: await hasConsent(database, userId),
     };
   }
 
@@ -422,6 +417,26 @@ function createTrackingService({ config, mongo, privateData, geoIp, logger }) {
       );
     }
 
+    if (userIds.length === 2 && validParticipants.length === 2) {
+      const [userAId, userBId] = userIds;
+      const userA = usersById.get(userAId);
+      const userB = usersById.get(userBId);
+      await database.collection('strangers').insertOne({
+        _id: roomId,
+        connectionId: roomId,
+        userAId,
+        userBId,
+        userAIp: userA?.encryptedIp || null,
+        userBIp: userB?.encryptedIp || null,
+        userALocation: userA?.ipLocation || null,
+        userBLocation: userB?.ipLocation || null,
+        type,
+        connectedAt: now,
+        status: 'active',
+        expiresAt: new Date(now.getTime() + IDENTIFIABLE_RETENTION_MS),
+      });
+    }
+
     await Promise.all(validParticipants.map(async ({ userId }) => {
       await upsertOne(database.collection('users'),
         { userId },
@@ -463,21 +478,35 @@ function createTrackingService({ config, mongo, privateData, geoIp, logger }) {
     const database = await getDatabase();
     if (!database || !roomId) return;
     const now = new Date();
-    const conversation = await database.collection('conversations').findOneAndUpdate(
+    const conversation = await database.collection('conversations')
+      .findOne({ _id: roomId, status: 'active' });
+    if (!conversation) return;
+    const durationMs = Math.max(0, now.getTime() - conversation.startedAt.getTime());
+    const updateResult = await database.collection('conversations').updateOne(
       { _id: roomId, status: 'active' },
-      [{
+      {
         $set: {
           endedAt: now,
           status: 'completed',
           endReason: reason,
-          durationMs: { $max: [0, { $subtract: [now, '$startedAt'] }] },
+          durationMs,
           expiresAt: new Date(now.getTime() + CONVERSATION_RETENTION_MS),
         },
-      }],
-      { returnDocument: 'before' },
+      },
     );
-    if (!conversation) return;
-    const durationMs = Math.max(0, now.getTime() - conversation.startedAt.getTime());
+    if (!updateResult.matchedCount) return;
+    await database.collection('strangers').updateOne(
+      { connectionId: roomId, status: 'active' },
+      {
+        $set: {
+          endedAt: now,
+          status: 'completed',
+          endReason: reason,
+          durationMs,
+          expiresAt: new Date(now.getTime() + IDENTIFIABLE_RETENTION_MS),
+        },
+      },
+    );
     const participants = await database.collection('conversation_participants')
       .find({ conversationId: roomId })
       .toArray();
@@ -509,49 +538,6 @@ function createTrackingService({ config, mongo, privateData, geoIp, logger }) {
     }));
   }
 
-  async function saveBrowserLocation(userId, location) {
-    return withTrackingOperation([userId], () => saveBrowserLocationInternal(userId, location));
-  }
-
-  async function saveBrowserLocationInternal(userId, location) {
-    const database = await getDatabase();
-    if (!database || !await hasConsent(database, userId)) {
-      throw new HttpError(403, 'Enable optional activity tracking before sharing your location.', 'LOCATION_CONSENT_REQUIRED');
-    }
-    const now = new Date();
-    await updateLocation(database, userId, location, 'browser-gps', now);
-    await database.collection('users').updateOne(
-      { userId },
-      {
-        $set: {
-          gpsLocation: {
-            latitude: location.latitude,
-            longitude: location.longitude,
-            accuracy: location.accuracy,
-            updatedAt: now,
-          },
-          expiresAt: new Date(now.getTime() + IDENTIFIABLE_RETENTION_MS),
-        },
-      },
-    );
-    await recordActivity(database, userId, 'user:location-shared', { timestamp: now });
-    if (!await hasConsent(database, userId)) {
-      await removeBrowserLocation(userId);
-      throw new HttpError(403, 'Location consent was revoked before the location could be saved.', 'LOCATION_CONSENT_REVOKED');
-    }
-  }
-
-  async function removeBrowserLocation(userId) {
-    const database = await getDatabase();
-    if (!database) {
-      throw new HttpError(503, 'Privacy tracking is not configured on this server.', 'TRACKING_UNAVAILABLE');
-    }
-    await Promise.all([
-      database.collection('user_locations').deleteOne({ userId, source: 'browser-gps' }),
-      database.collection('users').updateOne({ userId }, { $unset: { gpsLocation: '' } }),
-    ]);
-  }
-
   function decryptIp(encryptedIp) {
     return privateData.decryptIp(encryptedIp);
   }
@@ -566,8 +552,6 @@ function createTrackingService({ config, mongo, privateData, geoIp, logger }) {
     recordDisconnected,
     recordConversationStarted,
     recordConversationEnded,
-    saveBrowserLocation,
-    removeBrowserLocation,
     hasConsent,
     decryptIp,
   };
