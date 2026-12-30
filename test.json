@@ -1,0 +1,1622 @@
+
+const SOCKET_EVENTS = {
+
+    // =====================================
+    // CONNECTION
+    // =====================================
+    CONNECTION: {
+        CONNECT: "connection:connect",
+        CONNECTED: "connection:connected",
+        DISCONNECT: "connection:disconnect",
+        DISCONNECTED: "connection:disconnected",
+        RECONNECT: "connection:reconnect",
+        RECONNECTED: "connection:reconnected",
+        ERROR: "connection:error",
+        TIMEOUT: "connection:timeout",
+        RESTORED: "connection:restored",
+        HEARTBEAT: "connection:heartbeat",
+        HEARTBEAT_ACK: "connection:heartbeat:ack"
+    },
+
+    // =====================================
+    // AUTHENTICATION
+    // =====================================
+    AUTH: {
+        LOGIN: "auth:login",
+        LOGOUT: "auth:logout",
+        VERIFY: "auth:verify",
+        VERIFIED: "auth:verified",
+        FAILED: "auth:failed",
+        TOKEN_REFRESH: "auth:token:refresh",
+        TOKEN_EXPIRED: "auth:token:expired",
+        TOKEN_INVALID: "auth:token:invalid",
+        SESSION_CREATE: "auth:session:create",
+        SESSION_REVOKE: "auth:session:revoke",
+        SESSION_EXPIRED: "auth:session:expired",
+        UNAUTHORIZED: "auth:unauthorized",
+        FORBIDDEN: "auth:forbidden"
+    },
+
+    // =====================================
+    // USER
+    // =====================================
+    USER: {
+        CREATE: "user:create",
+        CREATED: "user:created",
+        UPDATE: "user:update",
+        UPDATED: "user:updated",
+        DELETE: "user:delete",
+        DELETED: "user:deleted",
+        FETCH: "user:fetch",
+        FETCHED: "user:fetched",
+        SEARCH: "user:search",
+        SEARCH_RESULT: "user:search:result",
+
+        PROFILE_FETCH: "user:profile:fetch",
+        PROFILE_UPDATE: "user:profile:update",
+        PROFILE_UPDATED: "user:profile:updated",
+
+        AVATAR_UPDATE: "user:avatar:update",
+        AVATAR_UPDATED: "user:avatar:updated",
+
+        STATUS_UPDATE: "user:status:update",
+        STATUS_UPDATED: "user:status:updated",
+
+        SETTINGS_FETCH: "user:settings:fetch",
+        SETTINGS_UPDATE: "user:settings:update",
+        SETTINGS_UPDATED: "user:settings:updated",
+
+        BLOCK: "user:block",
+        BLOCKED: "user:blocked",
+        UNBLOCK: "user:unblock",
+        UNBLOCKED: "user:unblocked",
+
+        DEVICE_ADD: "user:device:add",
+        DEVICE_REMOVE: "user:device:remove"
+    },
+
+    // =====================================
+    // PRESENCE / ONLINE STATUS
+    // =====================================
+    PRESENCE: {
+        ONLINE: "presence:online",
+        OFFLINE: "presence:offline",
+        AWAY: "presence:away",
+        BUSY: "presence:busy",
+        AVAILABLE: "presence:available",
+
+        UPDATE: "presence:update",
+        UPDATED: "presence:updated",
+        SYNC: "presence:sync",
+
+        USERS_FETCH: "presence:users:fetch",
+        USERS_RESULT: "presence:users:result",
+
+        LAST_SEEN_FETCH: "presence:lastseen:fetch",
+        LAST_SEEN_UPDATE: "presence:lastseen:update",
+        LAST_SEEN_RESULT: "presence:lastseen:result",
+
+        SUBSCRIBE: "presence:subscribe",
+        UNSUBSCRIBE: "presence:unsubscribe",
+
+        COUNT_UPDATE: "presence:count:update",
+        HEARTBEAT: "presence:heartbeat"
+    },
+
+    // =====================================
+    // CHAT
+    // =====================================
+    CHAT: {
+        CREATE: "chat:create",
+        CREATED: "chat:created",
+        UPDATE: "chat:update",
+        UPDATED: "chat:updated",
+        DELETE: "chat:delete",
+        DELETED: "chat:deleted",
+
+        FETCH: "chat:fetch",
+        FETCHED: "chat:fetched",
+        LIST_FETCH: "chat:list:fetch",
+        LIST_RESULT: "chat:list:result",
+
+        JOIN: "chat:join",
+        JOINED: "chat:joined",
+        LEAVE: "chat:leave",
+        LEFT: "chat:left",
+
+        OPEN: "chat:open",
+        CLOSE: "chat:close",
+
+        ARCHIVE: "chat:archive",
+        ARCHIVED: "chat:archived",
+        UNARCHIVE: "chat:unarchive",
+
+        PIN: "chat:pin",
+        UNPIN: "chat:unpin",
+
+        MUTE: "chat:mute",
+        UNMUTE: "chat:unmute",
+
+        CLEAR: "chat:clear",
+        CLEAR_HISTORY: "chat:clear:history",
+
+        HISTORY_FETCH: "chat:history:fetch",
+        HISTORY_RESULT: "chat:history:result",
+
+        SETTINGS_UPDATE: "chat:settings:update",
+        SETTINGS_UPDATED: "chat:settings:updated"
+    },
+
+    // =====================================
+    // PRIVATE CHAT
+    // =====================================
+    PRIVATE_CHAT: {
+        CREATE: "private:chat:create",
+        CREATED: "private:chat:created",
+
+        JOIN: "private:chat:join",
+        JOINED: "private:chat:joined",
+
+        LEAVE: "private:chat:leave",
+        LEFT: "private:chat:left",
+
+        OPEN: "private:chat:open",
+        CLOSE: "private:chat:close",
+
+        FETCH: "private:chat:fetch",
+        FETCHED: "private:chat:fetched",
+
+        HISTORY_FETCH: "private:chat:history:fetch",
+        HISTORY_RESULT: "private:chat:history:result",
+
+        CLEAR: "private:chat:clear",
+        ARCHIVE: "private:chat:archive",
+        UNARCHIVE: "private:chat:unarchive",
+
+        MUTE: "private:chat:mute",
+        UNMUTE: "private:chat:unmute",
+
+        SETTINGS_UPDATE: "private:chat:settings:update",
+        SETTINGS_UPDATED: "private:chat:settings:updated"
+    },
+
+    // =====================================
+    // MESSAGE
+    // =====================================
+    MESSAGE: {
+        SEND: "message:send",
+        SENT: "message:sent",
+
+        RECEIVE: "message:receive",
+        RECEIVED: "message:received",
+
+        DELIVER: "message:deliver",
+        DELIVERED: "message:delivered",
+
+        READ: "message:read",
+        READ_RECEIPT: "message:read:receipt",
+
+        UNREAD: "message:unread",
+
+        EDIT: "message:edit",
+        EDITED: "message:edited",
+
+        DELETE: "message:delete",
+        DELETED: "message:deleted",
+
+        FORWARD: "message:forward",
+        FORWARDED: "message:forwarded",
+
+        REPLY: "message:reply",
+        REPLIED: "message:replied",
+
+        RETRY: "message:retry",
+        FAILED: "message:failed",
+
+        PIN: "message:pin",
+        PINNED: "message:pinned",
+        UNPIN: "message:unpin",
+
+        STAR: "message:star",
+        UNSTAR: "message:unstar",
+
+        REACT: "message:react",
+        REACTION_ADD: "message:reaction:add",
+        REACTION_REMOVE: "message:reaction:remove",
+
+        ACKNOWLEDGE: "message:acknowledge",
+        STATUS_UPDATE: "message:status:update",
+
+        HISTORY_FETCH: "message:history:fetch",
+        HISTORY_RESULT: "message:history:result",
+
+        SEARCH: "message:search",
+        SEARCH_RESULT: "message:search:result",
+
+        EXPIRE: "message:expire",
+        EXPIRED: "message:expired",
+
+        REPORT: "message:report",
+        HIDE: "message:hide"
+    },
+
+    // =====================================
+    // TYPING
+    // =====================================
+    TYPING: {
+        START: "typing:start",
+        STOP: "typing:stop",
+        UPDATE: "typing:update",
+
+        USER_TYPING: "typing:user:typing",
+        USER_STOPPED: "typing:user:stopped",
+
+        INDICATOR_SHOW: "typing:indicator:show",
+        INDICATOR_HIDE: "typing:indicator:hide",
+
+        USERS_FETCH: "typing:users:fetch",
+        USERS_RESULT: "typing:users:result",
+
+        RECORDING_START: "typing:recording:start",
+        RECORDING_STOP: "typing:recording:stop"
+    },
+
+    // =====================================
+    // GROUP
+    // =====================================
+    GROUP: {
+        CREATE: "group:create",
+        CREATED: "group:created",
+
+        UPDATE: "group:update",
+        UPDATED: "group:updated",
+
+        DELETE: "group:delete",
+        DELETED: "group:deleted",
+
+        FETCH: "group:fetch",
+        FETCHED: "group:fetched",
+
+        LIST_FETCH: "group:list:fetch",
+        LIST_RESULT: "group:list:result",
+
+        JOIN: "group:join",
+        JOINED: "group:joined",
+
+        LEAVE: "group:leave",
+        LEFT: "group:left",
+
+        INVITE: "group:invite",
+        INVITED: "group:invited",
+
+        INVITE_ACCEPT: "group:invite:accept",
+        INVITE_DECLINE: "group:invite:decline",
+
+        NAME_UPDATE: "group:name:update",
+        DESCRIPTION_UPDATE: "group:description:update",
+        AVATAR_UPDATE: "group:avatar:update",
+        SETTINGS_UPDATE: "group:settings:update",
+
+        MEMBER_ADD: "group:member:add",
+        MEMBER_ADDED: "group:member:added",
+
+        MEMBER_REMOVE: "group:member:remove",
+        MEMBER_REMOVED: "group:member:removed",
+
+        MEMBER_PROMOTE: "group:member:promote",
+        MEMBER_DEMOTE: "group:member:demote",
+
+        MEMBER_LIST_FETCH: "group:member:list:fetch",
+        MEMBER_LIST_RESULT: "group:member:list:result",
+
+        ADMIN_ASSIGN: "group:admin:assign",
+        ADMIN_REMOVE: "group:admin:remove",
+
+        ANNOUNCEMENT_CREATE: "group:announcement:create",
+        ANNOUNCEMENT_UPDATE: "group:announcement:update",
+        ANNOUNCEMENT_DELETE: "group:announcement:delete",
+
+        MESSAGE_SEND: "group:message:send",
+        MESSAGE_RECEIVE: "group:message:receive",
+
+        MESSAGE_READ: "group:message:read",
+        MESSAGE_DELETE: "group:message:delete",
+
+        TYPING_START: "group:typing:start",
+        TYPING_STOP: "group:typing:stop"
+    },
+
+    // =====================================
+    // MEDIA
+    // =====================================
+    MEDIA: {
+        UPLOAD_START: "media:upload:start",
+        UPLOAD_PROGRESS: "media:upload:progress",
+        UPLOAD_COMPLETE: "media:upload:complete",
+        UPLOAD_FAILED: "media:upload:failed",
+        UPLOAD_CANCEL: "media:upload:cancel",
+
+        DOWNLOAD_START: "media:download:start",
+        DOWNLOAD_PROGRESS: "media:download:progress",
+        DOWNLOAD_COMPLETE: "media:download:complete",
+        DOWNLOAD_FAILED: "media:download:failed",
+
+        PREVIEW_FETCH: "media:preview:fetch",
+        PREVIEW_RESULT: "media:preview:result",
+
+        PROCESS_START: "media:process:start",
+        PROCESS_COMPLETE: "media:process:complete",
+        PROCESS_FAILED: "media:process:failed",
+
+        DELETE: "media:delete",
+        DELETED: "media:deleted",
+
+        SHARE: "media:share",
+        SHARED: "media:shared",
+
+        METADATA_FETCH: "media:metadata:fetch",
+        METADATA_RESULT: "media:metadata:result"
+    },
+
+    // =====================================
+    // FILE
+    // =====================================
+    FILE: {
+        SEND: "file:send",
+        SENT: "file:sent",
+        RECEIVE: "file:receive",
+        RECEIVED: "file:received",
+
+        UPLOAD: "file:upload",
+        UPLOADED: "file:uploaded",
+
+        DOWNLOAD: "file:download",
+        DOWNLOADED: "file:downloaded",
+
+        DELETE: "file:delete",
+        DELETED: "file:deleted",
+
+        RENAME: "file:rename",
+        RENAMED: "file:renamed",
+
+        SHARE: "file:share",
+        SHARED: "file:shared",
+
+        PREVIEW: "file:preview",
+        PREVIEW_READY: "file:preview:ready",
+
+        ACCESS_REQUEST: "file:access:request",
+        ACCESS_GRANTED: "file:access:granted",
+        ACCESS_DENIED: "file:access:denied"
+    },
+
+    // =====================================
+    // IMAGE / VIDEO / AUDIO / VOICE
+    // =====================================
+    ATTACHMENT: {
+        IMAGE_SEND: "image:send",
+        IMAGE_RECEIVE: "image:receive",
+
+        VIDEO_SEND: "video:send",
+        VIDEO_RECEIVE: "video:receive",
+
+        AUDIO_SEND: "audio:send",
+        AUDIO_RECEIVE: "audio:receive",
+
+        DOCUMENT_SEND: "document:send",
+        DOCUMENT_RECEIVE: "document:receive",
+
+        VOICE_RECORD_START: "voice:record:start",
+        VOICE_RECORD_STOP: "voice:record:stop",
+
+        VOICE_MESSAGE_SEND: "voice:message:send",
+        VOICE_MESSAGE_RECEIVE: "voice:message:receive",
+
+        VOICE_MESSAGE_PLAY: "voice:message:play",
+        VOICE_MESSAGE_PAUSE: "voice:message:pause"
+    },
+
+    // =====================================
+    // REACTION
+    // =====================================
+    REACTION: {
+        ADD: "reaction:add",
+        ADDED: "reaction:added",
+
+        REMOVE: "reaction:remove",
+        REMOVED: "reaction:removed",
+
+        UPDATE: "reaction:update",
+        UPDATED: "reaction:updated",
+
+        FETCH: "reaction:fetch",
+        FETCHED: "reaction:fetched",
+
+        SUMMARY_FETCH: "reaction:summary:fetch",
+        SUMMARY_RESULT: "reaction:summary:result",
+
+        COUNT_UPDATE: "reaction:count:update",
+
+        CLEAR: "reaction:clear"
+    },
+
+    // =====================================
+    // NOTIFICATION
+    // =====================================
+    NOTIFICATION: {
+        SEND: "notification:send",
+        SENT: "notification:sent",
+
+        RECEIVE: "notification:receive",
+        RECEIVED: "notification:received",
+
+        NEW: "notification:new",
+
+        READ: "notification:read",
+        UNREAD: "notification:unread",
+
+        DELETE: "notification:delete",
+        DELETED: "notification:deleted",
+
+        CLEAR: "notification:clear",
+        CLEARED: "notification:cleared",
+
+        LIST_FETCH: "notification:list:fetch",
+        LIST_RESULT: "notification:list:result",
+
+        COUNT_FETCH: "notification:count:fetch",
+        COUNT_UPDATE: "notification:count:update",
+
+        SETTINGS_UPDATE: "notification:settings:update",
+
+        PUSH_SEND: "notification:push:send",
+        PUSH_RECEIVED: "notification:push:received",
+
+        BADGE_UPDATE: "notification:badge:update"
+    },
+
+    // =====================================
+    // CALL
+    // =====================================
+    CALL: {
+        INITIATE: "call:initiate",
+        INITIATED: "call:initiated",
+
+        INCOMING: "call:incoming",
+        RINGING: "call:ringing",
+
+        ACCEPT: "call:accept",
+        ACCEPTED: "call:accepted",
+
+        REJECT: "call:reject",
+        REJECTED: "call:rejected",
+
+        DECLINE: "call:decline",
+        DECLINED: "call:declined",
+
+        CANCEL: "call:cancel",
+        CANCELLED: "call:cancelled",
+
+        END: "call:end",
+        ENDED: "call:ended",
+
+        MISSED: "call:missed",
+        BUSY: "call:busy",
+        TIMEOUT: "call:timeout",
+
+        PARTICIPANT_JOIN: "call:participant:join",
+        PARTICIPANT_LEAVE: "call:participant:leave",
+
+        AUDIO_MUTE: "call:audio:mute",
+        AUDIO_UNMUTE: "call:audio:unmute",
+
+        VIDEO_ENABLE: "call:video:enable",
+        VIDEO_DISABLE: "call:video:disable",
+
+        SCREEN_SHARE_START: "call:screen:share:start",
+        SCREEN_SHARE_STOP: "call:screen:share:stop",
+
+        RECORD_START: "call:record:start",
+        RECORD_STOP: "call:record:stop",
+
+        QUALITY_UPDATE: "call:quality:update"
+    },
+
+    // =====================================
+    // WEBRTC
+    // =====================================
+    WEBRTC: {
+        OFFER: "webrtc:offer",
+        OFFER_RECEIVED: "webrtc:offer:received",
+
+        ANSWER: "webrtc:answer",
+        ANSWER_RECEIVED: "webrtc:answer:received",
+
+        ICE_CANDIDATE: "webrtc:ice:candidate",
+        ICE_COMPLETE: "webrtc:ice:complete",
+
+        CONNECTION_STATE: "webrtc:connection:state",
+        CONNECTION_ESTABLISHED: "webrtc:connection:established",
+        CONNECTION_FAILED: "webrtc:connection:failed",
+        CONNECTION_CLOSED: "webrtc:connection:closed",
+
+        TRACK_ADD: "webrtc:track:add",
+        TRACK_REMOVE: "webrtc:track:remove",
+
+        STREAM_ADD: "webrtc:stream:add",
+        STREAM_REMOVE: "webrtc:stream:remove",
+
+        RENEGOTIATE: "webrtc:renegotiate",
+        RENEGOTIATION_COMPLETE: "webrtc:renegotiation:complete",
+
+        ICE_RESTART: "webrtc:ice:restart",
+        ICE_RESTART_COMPLETE: "webrtc:ice:restart:complete",
+
+        ERROR: "webrtc:error"
+    },
+
+    // =====================================
+    // SEARCH
+    // =====================================
+    SEARCH: {
+        USER: "search:user",
+        USER_RESULT: "search:user:result",
+
+        CHAT: "search:chat",
+        CHAT_RESULT: "search:chat:result",
+
+        MESSAGE: "search:message",
+        MESSAGE_RESULT: "search:message:result",
+
+        GROUP: "search:group",
+        GROUP_RESULT: "search:group:result",
+
+        GLOBAL: "search:global",
+        GLOBAL_RESULT: "search:global:result",
+
+        RECENT_FETCH: "search:recent:fetch",
+        RECENT_RESULT: "search:recent:result",
+
+        SUGGESTIONS_FETCH: "search:suggestions:fetch",
+        SUGGESTIONS_RESULT: "search:suggestions:result",
+
+        HISTORY_FETCH: "search:history:fetch",
+        HISTORY_RESULT: "search:history:result",
+
+        CLEAR: "search:clear",
+        CANCEL: "search:cancel",
+
+        FILTER_UPDATE: "search:filter:update",
+        SORT_UPDATE: "search:sort:update",
+
+        ERROR: "search:error"
+    },
+
+    // =====================================
+    // BLOCK / REPORT
+    // =====================================
+    MODERATION: {
+        BLOCK_USER: "moderation:block:user",
+        UNBLOCK_USER: "moderation:unblock:user",
+
+        BLOCK_LIST_FETCH: "moderation:block:list:fetch",
+        BLOCK_LIST_RESULT: "moderation:block:list:result",
+
+        REPORT_USER: "moderation:report:user",
+        REPORT_MESSAGE: "moderation:report:message",
+        REPORT_CHAT: "moderation:report:chat",
+        REPORT_GROUP: "moderation:report:group",
+
+        CONTENT_FLAG: "moderation:content:flag",
+        CONTENT_REVIEW: "moderation:content:review",
+        CONTENT_APPROVED: "moderation:content:approved",
+        CONTENT_REJECTED: "moderation:content:rejected",
+
+        USER_RESTRICT: "moderation:user:restrict",
+        USER_RESTRICTED: "moderation:user:restricted",
+        USER_RESTORE: "moderation:user:restore",
+
+        MESSAGE_HIDE: "moderation:message:hide",
+        MESSAGE_HIDDEN: "moderation:message:hidden",
+
+        APPEAL_CREATE: "moderation:appeal:create",
+        APPEAL_RESULT: "moderation:appeal:result"
+    },
+
+    // =====================================
+    // SYNC
+    // =====================================
+    SYNC: {
+        START: "sync:start",
+        STARTED: "sync:started",
+
+        COMPLETE: "sync:complete",
+        COMPLETED: "sync:completed",
+
+        FAILED: "sync:failed",
+
+        CANCEL: "sync:cancel",
+        CANCELLED: "sync:cancelled",
+
+        CHATS: "sync:chats",
+        MESSAGES: "sync:messages",
+        CONTACTS: "sync:contacts",
+        GROUPS: "sync:groups",
+        NOTIFICATIONS: "sync:notifications",
+        PRESENCE: "sync:presence",
+
+        CURSOR_UPDATE: "sync:cursor:update",
+
+        CONFLICT: "sync:conflict",
+        CONFLICT_RESOLVED: "sync:conflict:resolved",
+
+        RETRY: "sync:retry",
+        DELTA_FETCH: "sync:delta:fetch",
+        DELTA_RESULT: "sync:delta:result",
+
+        FULL_REQUIRED: "sync:full:required"
+    },
+
+    // =====================================
+    // LOCATION SHARING
+    // =====================================
+    LOCATION: {
+        SHARE_START: "location:share:start",
+        SHARE_STOP: "location:share:stop",
+        SHARE_STARTED: "location:share:started",
+        SHARE_STOPPED: "location:share:stopped",
+
+        UPDATE: "location:update",
+        UPDATED: "location:updated",
+
+        FETCH: "location:fetch",
+        FETCHED: "location:fetched",
+
+        LIVE_START: "location:live:start",
+        LIVE_STOP: "location:live:stop",
+        LIVE_UPDATE: "location:live:update",
+        LIVE_EXPIRED: "location:live:expired",
+
+        PERMISSION_REQUEST: "location:permission:request",
+        PERMISSION_GRANTED: "location:permission:granted",
+        PERMISSION_DENIED: "location:permission:denied",
+
+        NEARBY_FETCH: "location:nearby:fetch",
+        NEARBY_RESULT: "location:nearby:result",
+
+        SHARING_LIST_FETCH: "location:sharing:list:fetch",
+        SHARING_LIST_RESULT: "location:sharing:list:result",
+
+        PRIVACY_UPDATE: "location:privacy:update"
+    },
+
+    // =====================================
+    // PAYMENT / SUBSCRIPTION
+    // =====================================
+    PAYMENT: {
+        INITIATE: "payment:initiate",
+        INITIATED: "payment:initiated",
+
+        SUCCESS: "payment:success",
+        FAILED: "payment:failed",
+        PENDING: "payment:pending",
+
+        CANCEL: "payment:cancel",
+        CANCELLED: "payment:cancelled",
+
+        REFUND: "payment:refund",
+        REFUNDED: "payment:refunded",
+
+        STATUS_FETCH: "payment:status:fetch",
+        STATUS_RESULT: "payment:status:result",
+
+        METHOD_ADD: "payment:method:add",
+        METHOD_REMOVE: "payment:method:remove",
+
+        RECEIPT_FETCH: "payment:receipt:fetch",
+        RECEIPT_RESULT: "payment:receipt:result"
+    },
+
+    SUBSCRIPTION: {
+        CREATE: "subscription:create",
+        CREATED: "subscription:created",
+
+        UPDATE: "subscription:update",
+        UPDATED: "subscription:updated",
+
+        CANCEL: "subscription:cancel",
+        CANCELLED: "subscription:cancelled",
+
+        RENEW: "subscription:renew",
+        RENEWED: "subscription:renewed",
+
+        EXPIRED: "subscription:expired"
+    },
+
+    // =====================================
+    // WALLET
+    // =====================================
+    WALLET: {
+        BALANCE_FETCH: "wallet:balance:fetch",
+        BALANCE_RESULT: "wallet:balance:result",
+
+        CREDIT: "wallet:credit",
+        CREDITED: "wallet:credited",
+
+        DEBIT: "wallet:debit",
+        DEBITED: "wallet:debited",
+
+        TRANSACTION_FETCH: "wallet:transaction:fetch",
+        TRANSACTION_RESULT: "wallet:transaction:result"
+    },
+
+    // =====================================
+    // SUPPORT
+    // =====================================
+    SUPPORT: {
+        TICKET_CREATE: "support:ticket:create",
+        TICKET_CREATED: "support:ticket:created",
+
+        TICKET_UPDATE: "support:ticket:update",
+        TICKET_UPDATED: "support:ticket:updated",
+
+        TICKET_CLOSE: "support:ticket:close",
+        TICKET_CLOSED: "support:ticket:closed",
+
+        MESSAGE_SEND: "support:message:send",
+        MESSAGE_RECEIVE: "support:message:receive",
+
+        AGENT_ASSIGN: "support:agent:assign",
+        AGENT_ASSIGNED: "support:agent:assigned",
+
+        AGENT_UNASSIGN: "support:agent:unassign"
+    },
+
+    // =====================================
+    // SYSTEM
+    // =====================================
+    SYSTEM: {
+        NOTICE: "system:notice",
+        ANNOUNCEMENT: "system:announcement",
+
+        MAINTENANCE: "system:maintenance",
+        MAINTENANCE_STARTED: "system:maintenance:started",
+        MAINTENANCE_ENDED: "system:maintenance:ended",
+
+        ERROR: "system:error",
+        WARNING: "system:warning",
+
+        HEALTH_CHECK: "system:health:check",
+        HEALTH_RESULT: "system:health:result",
+
+        RATE_LIMIT: "system:rate_limit",
+        RATE_LIMIT_WARNING: "system:rate_limit:warning",
+
+        CONFIG_UPDATE: "system:config:update",
+        CONFIG_UPDATED: "system:config:updated",
+
+        VERSION_UPDATE: "system:version:update",
+        SHUTDOWN: "system:shutdown"
+    },
+	
+	
+    // =====================================
+    // CONTACTS
+    // =====================================
+    CONTACT: {
+        SYNC: "contact:sync",
+        SYNC_START: "contact:sync:start",
+        SYNC_COMPLETE: "contact:sync:complete",
+        SYNC_FAILED: "contact:sync:failed",
+
+        FETCH: "contact:fetch",
+        FETCHED: "contact:fetched",
+        LIST_FETCH: "contact:list:fetch",
+        LIST_RESULT: "contact:list:result",
+
+        ADD: "contact:add",
+        ADDED: "contact:added",
+        UPDATE: "contact:update",
+        UPDATED: "contact:updated",
+        DELETE: "contact:delete",
+        DELETED: "contact:deleted",
+
+        IMPORT: "contact:import",
+        IMPORT_COMPLETE: "contact:import:complete",
+        EXPORT: "contact:export",
+        EXPORT_COMPLETE: "contact:export:complete",
+
+        INVITE: "contact:invite",
+        INVITED: "contact:invited",
+        SUGGESTIONS_FETCH: "contact:suggestions:fetch",
+        SUGGESTIONS_RESULT: "contact:suggestions:result"
+    },
+
+    // =====================================
+    // MULTI DEVICE
+    // =====================================
+    DEVICE: {
+        REGISTER: "device:register",
+        REGISTERED: "device:registered",
+        UNREGISTER: "device:unregister",
+        UNREGISTERED: "device:unregistered",
+
+        CONNECT: "device:connect",
+        CONNECTED: "device:connected",
+        DISCONNECT: "device:disconnect",
+        DISCONNECTED: "device:disconnected",
+
+        LIST_FETCH: "device:list:fetch",
+        LIST_RESULT: "device:list:result",
+
+        SESSION_CREATE: "device:session:create",
+        SESSION_CREATED: "device:session:created",
+        SESSION_REVOKE: "device:session:revoke",
+        SESSION_REVOKED: "device:session:revoked",
+
+        PRIMARY_CHANGE: "device:primary:change",
+        PRIMARY_CHANGED: "device:primary:changed",
+
+        SYNC: "device:sync",
+        SYNC_COMPLETE: "device:sync:complete",
+
+        SECURITY_ALERT: "device:security:alert"
+    },
+
+    // =====================================
+    // END TO END ENCRYPTION
+    // =====================================
+    ENCRYPTION: {
+        KEY_GENERATE: "encryption:key:generate",
+        KEY_GENERATED: "encryption:key:generated",
+
+        KEY_EXCHANGE: "encryption:key:exchange",
+        KEY_EXCHANGED: "encryption:key:exchanged",
+
+        KEY_FETCH: "encryption:key:fetch",
+        KEY_RESULT: "encryption:key:result",
+
+        KEY_ROTATE: "encryption:key:rotate",
+        KEY_ROTATED: "encryption:key:rotated",
+
+        MESSAGE_ENCRYPT: "encryption:message:encrypt",
+        MESSAGE_DECRYPT: "encryption:message:decrypt",
+
+        SESSION_CREATE: "encryption:session:create",
+        SESSION_CREATED: "encryption:session:created",
+        SESSION_INVALID: "encryption:session:invalid",
+
+        VERIFICATION_START: "encryption:verification:start",
+        VERIFICATION_COMPLETE: "encryption:verification:complete",
+
+        ERROR: "encryption:error"
+    },
+
+    // =====================================
+    // MESSAGE SCHEDULING
+    // =====================================
+    SCHEDULED_MESSAGE: {
+        CREATE: "scheduled:message:create",
+        CREATED: "scheduled:message:created",
+
+        UPDATE: "scheduled:message:update",
+        UPDATED: "scheduled:message:updated",
+
+        CANCEL: "scheduled:message:cancel",
+        CANCELLED: "scheduled:message:cancelled",
+
+        DELETE: "scheduled:message:delete",
+        DELETED: "scheduled:message:deleted",
+
+        FETCH: "scheduled:message:fetch",
+        LIST_RESULT: "scheduled:message:list:result",
+
+        SEND: "scheduled:message:send",
+        SENT: "scheduled:message:sent",
+
+        FAILED: "scheduled:message:failed"
+    },
+
+    // =====================================
+    // DISAPPEARING MESSAGES
+    // =====================================
+    DISAPPEARING_MESSAGE: {
+        ENABLE: "disappearing:message:enable",
+        ENABLED: "disappearing:message:enabled",
+
+        DISABLE: "disappearing:message:disable",
+        DISABLED: "disappearing:message:disabled",
+
+        DURATION_UPDATE: "disappearing:message:duration:update",
+        DURATION_UPDATED: "disappearing:message:duration:updated",
+
+        EXPIRE: "disappearing:message:expire",
+        EXPIRED: "disappearing:message:expired",
+
+        TIMER_UPDATE: "disappearing:message:timer:update",
+        TIMER_UPDATED: "disappearing:message:timer:updated"
+    },
+
+    // =====================================
+    // MESSAGE THREADS / REPLIES
+    // =====================================
+    THREAD: {
+        CREATE: "thread:create",
+        CREATED: "thread:created",
+
+        FETCH: "thread:fetch",
+        FETCHED: "thread:fetched",
+
+        REPLY_SEND: "thread:reply:send",
+        REPLY_RECEIVE: "thread:reply:receive",
+
+        UPDATE: "thread:update",
+        UPDATED: "thread:updated",
+
+        DELETE: "thread:delete",
+        DELETED: "thread:deleted",
+
+        PARTICIPANT_ADD: "thread:participant:add",
+        PARTICIPANT_REMOVE: "thread:participant:remove",
+
+        MUTE: "thread:mute",
+        UNMUTE: "thread:unmute"
+    },
+
+    // =====================================
+    // POLLS
+    // =====================================
+    POLL: {
+        CREATE: "poll:create",
+        CREATED: "poll:created",
+
+        FETCH: "poll:fetch",
+        FETCHED: "poll:fetched",
+
+        UPDATE: "poll:update",
+        UPDATED: "poll:updated",
+
+        DELETE: "poll:delete",
+        DELETED: "poll:deleted",
+
+        VOTE: "poll:vote",
+        VOTED: "poll:voted",
+
+        VOTE_REMOVE: "poll:vote:remove",
+        VOTE_REMOVED: "poll:vote:removed",
+
+        RESULTS_FETCH: "poll:results:fetch",
+        RESULTS_UPDATE: "poll:results:update",
+
+        CLOSE: "poll:close",
+        CLOSED: "poll:closed",
+
+        EXPIRED: "poll:expired"
+    },
+
+    // =====================================
+    // STATUS / STORIES
+    // =====================================
+    STORY: {
+        CREATE: "story:create",
+        CREATED: "story:created",
+
+        FETCH: "story:fetch",
+        FETCHED: "story:fetched",
+
+        UPDATE: "story:update",
+        UPDATED: "story:updated",
+
+        DELETE: "story:delete",
+        DELETED: "story:deleted",
+
+        VIEW: "story:view",
+        VIEWED: "story:viewed",
+
+        VIEWERS_FETCH: "story:viewers:fetch",
+        VIEWERS_RESULT: "story:viewers:result",
+
+        REACT: "story:react",
+        REACTED: "story:reacted",
+
+        REPLY: "story:reply",
+        REPLIED: "story:replied",
+
+        MUTE: "story:mute",
+        UNMUTE: "story:unmute",
+
+        EXPIRE: "story:expire",
+        EXPIRED: "story:expired",
+
+        PRIVACY_UPDATE: "story:privacy:update"
+    },
+
+    // =====================================
+    // BROADCAST
+    // =====================================
+    BROADCAST: {
+        CREATE: "broadcast:create",
+        CREATED: "broadcast:created",
+
+        UPDATE: "broadcast:update",
+        UPDATED: "broadcast:updated",
+
+        DELETE: "broadcast:delete",
+        DELETED: "broadcast:deleted",
+
+        SEND: "broadcast:send",
+        SENT: "broadcast:sent",
+
+        RECEIVE: "broadcast:receive",
+        RECEIVED: "broadcast:received",
+
+        RECIPIENT_ADD: "broadcast:recipient:add",
+        RECIPIENT_REMOVE: "broadcast:recipient:remove",
+
+        RECIPIENTS_FETCH: "broadcast:recipients:fetch",
+        RECIPIENTS_RESULT: "broadcast:recipients:result",
+
+        STATUS_FETCH: "broadcast:status:fetch",
+        STATUS_RESULT: "broadcast:status:result"
+    },
+
+    // =====================================
+    // CHANNELS
+    // =====================================
+    CHANNEL: {
+        CREATE: "channel:create",
+        CREATED: "channel:created",
+
+        UPDATE: "channel:update",
+        UPDATED: "channel:updated",
+
+        DELETE: "channel:delete",
+        DELETED: "channel:deleted",
+
+        JOIN: "channel:join",
+        JOINED: "channel:joined",
+
+        LEAVE: "channel:leave",
+        LEFT: "channel:left",
+
+        FOLLOW: "channel:follow",
+        FOLLOWED: "channel:followed",
+
+        UNFOLLOW: "channel:unfollow",
+        UNFOLLOWED: "channel:unfollowed",
+
+        MESSAGE_SEND: "channel:message:send",
+        MESSAGE_RECEIVE: "channel:message:receive",
+
+        SUBSCRIBERS_FETCH: "channel:subscribers:fetch",
+        SUBSCRIBERS_RESULT: "channel:subscribers:result",
+
+        ADMIN_UPDATE: "channel:admin:update"
+    },
+
+    // =====================================
+    // OFFLINE MESSAGE QUEUE
+    // =====================================
+    OFFLINE_QUEUE: {
+        MESSAGE_ADD: "offline:queue:message:add",
+        MESSAGE_ADDED: "offline:queue:message:added",
+
+        MESSAGE_REMOVE: "offline:queue:message:remove",
+        MESSAGE_REMOVED: "offline:queue:message:removed",
+
+        SYNC_START: "offline:queue:sync:start",
+        SYNC_COMPLETE: "offline:queue:sync:complete",
+        SYNC_FAILED: "offline:queue:sync:failed",
+
+        RETRY: "offline:queue:retry",
+        RETRY_FAILED: "offline:queue:retry:failed",
+
+        STATUS_FETCH: "offline:queue:status:fetch",
+        STATUS_RESULT: "offline:queue:status:result"
+    },
+
+    // =====================================
+    // DRAFT MESSAGES
+    // =====================================
+    DRAFT: {
+        SAVE: "draft:save",
+        SAVED: "draft:saved",
+
+        UPDATE: "draft:update",
+        UPDATED: "draft:updated",
+
+        FETCH: "draft:fetch",
+        FETCHED: "draft:fetched",
+
+        DELETE: "draft:delete",
+        DELETED: "draft:deleted",
+
+        SYNC: "draft:sync",
+        SYNCED: "draft:synced"
+    },
+
+    // =====================================
+    // MESSAGE MENTIONS
+    // =====================================
+    MENTION: {
+        ADD: "mention:add",
+        ADDED: "mention:added",
+
+        REMOVE: "mention:remove",
+        REMOVED: "mention:removed",
+
+        FETCH: "mention:fetch",
+        FETCHED: "mention:fetched",
+
+        NOTIFICATION: "mention:notification",
+
+        READ: "mention:read",
+        UNREAD: "mention:unread"
+    },
+
+    // =====================================
+    // ADMIN MANAGEMENT
+    // =====================================
+    ADMIN: {
+        USER_LIST_FETCH: "admin:user:list:fetch",
+        USER_LIST_RESULT: "admin:user:list:result",
+
+        USER_SUSPEND: "admin:user:suspend",
+        USER_SUSPENDED: "admin:user:suspended",
+
+        USER_ACTIVATE: "admin:user:activate",
+        USER_ACTIVATED: "admin:user:activated",
+
+        GROUP_DELETE: "admin:group:delete",
+        GROUP_DELETED: "admin:group:deleted",
+
+        ROLE_UPDATE: "admin:role:update",
+        ROLE_UPDATED: "admin:role:updated",
+
+        PERMISSION_UPDATE: "admin:permission:update",
+        PERMISSION_UPDATED: "admin:permission:updated",
+
+        DASHBOARD_STATS: "admin:dashboard:stats",
+        AUDIT_LOG_FETCH: "admin:audit:log:fetch",
+        AUDIT_LOG_RESULT: "admin:audit:log:result"
+    },
+
+    // =====================================
+    // RATE LIMITING / SECURITY
+    // =====================================
+    SECURITY: {
+        RATE_LIMIT: "security:rate-limit",
+        RATE_LIMIT_EXCEEDED: "security:rate-limit:exceeded",
+
+        SUSPICIOUS_ACTIVITY: "security:suspicious:activity",
+        LOGIN_ALERT: "security:login:alert",
+
+        SESSION_INVALID: "security:session:invalid",
+        ACCESS_DENIED: "security:access:denied",
+
+        IP_BLOCKED: "security:ip:blocked",
+        DEVICE_BLOCKED: "security:device:blocked",
+
+        CAPTCHA_REQUIRED: "security:captcha:required",
+        CAPTCHA_VERIFIED: "security:captcha:verified",
+
+        AUDIT_LOG: "security:audit:log"
+    },
+
+    // =====================================
+    // BOT / AUTOMATION
+    // =====================================
+    BOT: {
+        REGISTER: "bot:register",
+        REGISTERED: "bot:registered",
+
+        CONNECT: "bot:connect",
+        DISCONNECT: "bot:disconnect",
+
+        MESSAGE_SEND: "bot:message:send",
+        MESSAGE_RECEIVE: "bot:message:receive",
+
+        COMMAND: "bot:command",
+        COMMAND_RESULT: "bot:command:result",
+
+        STATUS_UPDATE: "bot:status:update",
+
+        ERROR: "bot:error"
+    },
+
+    // =====================================
+    // WEB PUSH
+    // =====================================
+    PUSH: {
+        SUBSCRIBE: "push:subscribe",
+        SUBSCRIBED: "push:subscribed",
+
+        UNSUBSCRIBE: "push:unsubscribe",
+        UNSUBSCRIBED: "push:unsubscribed",
+
+        TOKEN_REGISTER: "push:token:register",
+        TOKEN_REGISTERED: "push:token:registered",
+
+        TOKEN_REFRESH: "push:token:refresh",
+        TOKEN_INVALID: "push:token:invalid",
+
+        DELIVERY: "push:delivery",
+        DELIVERY_FAILED: "push:delivery:failed",
+
+        SETTINGS_UPDATE: "push:settings:update"
+    }
+
+
+};
+
+module.exports = Object.freeze(SOCKET_EVENTS);
+
+
+
+
+const SOCKET_EVENTS = {
+
+    // Connection
+    CONNECTION: {
+        CONNECTED: "connection:connected",
+        DISCONNECTED: "connection:disconnected",
+        ERROR: "connection:error",
+        RECONNECT: "connection:reconnect"
+    },
+
+    // Authentication
+    AUTH: {
+        LOGIN: "auth:login",
+        LOGOUT: "auth:logout",
+        VERIFY: "auth:verify",
+        FAILED: "auth:failed",
+        EXPIRED: "auth:expired"
+    },
+
+    // User
+    USER: {
+        PROFILE_UPDATE: "user:profile:update",
+        PROFILE_GET: "user:profile:get",
+        STATUS_UPDATE: "user:status:update",
+        BLOCK: "user:block",
+        UNBLOCK: "user:unblock",
+        REPORT: "user:report"
+    },
+
+    // Presence
+    PRESENCE: {
+        ONLINE: "presence:online",
+        OFFLINE: "presence:offline",
+        STATUS: "presence:status",
+        LAST_SEEN: "presence:last-seen",
+        UPDATE: "presence:update"
+    },
+
+    // Private Chat
+    PRIVATE_CHAT: {
+        CREATE: "private-chat:create",
+        OPEN: "private-chat:open",
+        CLOSE: "private-chat:close",
+        DELETE: "private-chat:delete",
+        ARCHIVE: "private-chat:archive",
+        UNARCHIVE: "private-chat:unarchive"
+    },
+
+    // Messages
+    MESSAGE: {
+        SEND: "message:send",
+        RECEIVED: "message:received",
+        DELIVERED: "message:delivered",
+        READ: "message:read",
+        UPDATE: "message:update",
+        DELETE: "message:delete",
+        DELETE_FOR_ME: "message:delete:for-me",
+        DELETE_FOR_EVERYONE: "message:delete:for-everyone",
+        PIN: "message:pin",
+        UNPIN: "message:unpin",
+        FORWARD: "message:forward",
+        REPLY: "message:reply",
+        REACTION: "message:reaction",
+        FAILED: "message:failed"
+    },
+
+    // Typing
+    TYPING: {
+        START: "typing:start",
+        STOP: "typing:stop"
+    },
+
+    // Groups
+    GROUP: {
+        CREATE: "group:create",
+        UPDATE: "group:update",
+        DELETE: "group:delete",
+        JOIN: "group:join",
+        LEAVE: "group:leave",
+        MEMBER_ADD: "group:member:add",
+        MEMBER_REMOVE: "group:member:remove",
+        MEMBER_UPDATE: "group:member:update",
+        ADMIN_ADD: "group:admin:add",
+        ADMIN_REMOVE: "group:admin:remove",
+        DETAILS: "group:details",
+        MEMBERS: "group:members"
+    },
+
+    // Media
+    MEDIA: {
+        IMAGE: "media:image",
+        VIDEO: "media:video",
+        AUDIO: "media:audio",
+        UPLOAD: "media:upload",
+        UPLOAD_PROGRESS: "media:upload:progress",
+        UPLOAD_COMPLETE: "media:upload:complete",
+        UPLOAD_FAILED: "media:upload:failed"
+    },
+
+    // Files
+    FILE: {
+        SEND: "file:send",
+        RECEIVED: "file:received",
+        DOWNLOAD: "file:download",
+        DELETE: "file:delete"
+    },
+
+    // Attachments
+    ATTACHMENT: {
+        ADD: "attachment:add",
+        REMOVE: "attachment:remove",
+        PREVIEW: "attachment:preview"
+    },
+
+    // Reactions
+    REACTION: {
+        ADD: "reaction:add",
+        REMOVE: "reaction:remove",
+        UPDATE: "reaction:update"
+    },
+
+    // Notifications
+    NOTIFICATION: {
+        NEW: "notification:new",
+        READ: "notification:read",
+        READ_ALL: "notification:read:all",
+        DELETE: "notification:delete",
+        COUNT: "notification:count"
+    },
+
+    // Voice / Video Calls
+    CALL: {
+        INITIATE: "call:initiate",
+        INCOMING: "call:incoming",
+        ACCEPT: "call:accept",
+        REJECT: "call:reject",
+        END: "call:end",
+        MISSED: "call:missed",
+        BUSY: "call:busy",
+        CANCEL: "call:cancel",
+        TIMEOUT: "call:timeout",
+        MUTE: "call:mute",
+        UNMUTE: "call:unmute",
+        VIDEO_ON: "call:video:on",
+        VIDEO_OFF: "call:video:off"
+    },
+
+    // WebRTC
+    WEBRTC: {
+        OFFER: "webrtc:offer",
+        ANSWER: "webrtc:answer",
+        ICE_CANDIDATE: "webrtc:ice-candidate",
+        SIGNAL: "webrtc:signal"
+    },
+
+    // Search
+    SEARCH: {
+        USERS: "search:users",
+        MESSAGES: "search:messages",
+        GROUPS: "search:groups"
+    },
+
+    // Contacts
+    CONTACT: {
+        SYNC: "contact:sync",
+        ADD: "contact:add",
+        REMOVE: "contact:remove",
+        BLOCK: "contact:block",
+        UNBLOCK: "contact:unblock"
+    },
+
+    // Devices
+    DEVICE: {
+        REGISTER: "device:register",
+        UNREGISTER: "device:unregister",
+        UPDATE: "device:update",
+        LOGOUT: "device:logout"
+    },
+
+    // Encryption
+    ENCRYPTION: {
+        KEY_EXCHANGE: "encryption:key-exchange",
+        KEY_UPDATE: "encryption:key-update",
+        SESSION_INIT: "encryption:session:init"
+    },
+
+    // Scheduled Messages
+    SCHEDULED_MESSAGE: {
+        CREATE: "scheduled-message:create",
+        UPDATE: "scheduled-message:update",
+        CANCEL: "scheduled-message:cancel",
+        SENT: "scheduled-message:sent"
+    },
+
+    // Disappearing Messages
+    DISAPPEARING_MESSAGE: {
+        ENABLE: "disappearing-message:enable",
+        DISABLE: "disappearing-message:disable",
+        EXPIRED: "disappearing-message:expired"
+    },
+
+    // Threads
+    THREAD: {
+        CREATE: "thread:create",
+        REPLY: "thread:reply",
+        UPDATE: "thread:update",
+        DELETE: "thread:delete"
+    },
+
+    // Polls
+    POLL: {
+        CREATE: "poll:create",
+        VOTE: "poll:vote",
+        UPDATE: "poll:update",
+        DELETE: "poll:delete",
+        RESULT: "poll:result"
+    },
+
+    // Stories
+    STORY: {
+        CREATE: "story:create",
+        VIEW: "story:view",
+        REPLY: "story:reply",
+        DELETE: "story:delete",
+        EXPIRED: "story:expired"
+    },
+
+    // Broadcast
+    BROADCAST: {
+        CREATE: "broadcast:create",
+        SEND: "broadcast:send",
+        UPDATE: "broadcast:update",
+        DELETE: "broadcast:delete"
+    },
+
+    // Channels
+    CHANNEL: {
+        CREATE: "channel:create",
+        UPDATE: "channel:update",
+        DELETE: "channel:delete",
+        FOLLOW: "channel:follow",
+        UNFOLLOW: "channel:unfollow",
+        SUBSCRIBE: "channel:subscribe",
+        UNSUBSCRIBE: "channel:unsubscribe",
+        POST: "channel:post"
+    },
+
+    // Offline Queue
+    OFFLINE_QUEUE: {
+        SYNC: "offline-queue:sync",
+        PENDING: "offline-queue:pending",
+        COMPLETE: "offline-queue:complete"
+    },
+
+    // Drafts
+    DRAFT: {
+        SAVE: "draft:save",
+        UPDATE: "draft:update",
+        DELETE: "draft:delete"
+    },
+
+    // Mentions
+    MENTION: {
+        USER: "mention:user",
+        NOTIFICATION: "mention:notification"
+    },
+
+    // Location Sharing
+    LOCATION: {
+        SHARE: "location:share",
+        UPDATE: "location:update",
+        STOP: "location:stop"
+    },
+
+    // Payments
+    PAYMENT: {
+        INITIATE: "payment:initiate",
+        SUCCESS: "payment:success",
+        FAILED: "payment:failed",
+        REFUND: "payment:refund"
+    },
+
+    // Subscription
+    SUBSCRIPTION: {
+        CREATE: "subscription:create",
+        UPDATE: "subscription:update",
+        CANCEL: "subscription:cancel",
+        EXPIRED: "subscription:expired"
+    },
+
+    // Wallet
+    WALLET: {
+        BALANCE: "wallet:balance",
+        TRANSACTION: "wallet:transaction",
+        UPDATE: "wallet:update"
+    },
+
+    // Support
+    SUPPORT: {
+        CREATE: "support:create",
+        MESSAGE: "support:message",
+        REPLY: "support:reply",
+        CLOSE: "support:close"
+    },
+
+    // Admin
+    ADMIN: {
+        USER_BAN: "admin:user:ban",
+        USER_UNBAN: "admin:user:unban",
+        GROUP_DELETE: "admin:group:delete",
+        BROADCAST: "admin:broadcast"
+    },
+
+    // Security
+    SECURITY: {
+        LOGIN_ALERT: "security:login-alert",
+        SESSION_REVOKE: "security:session:revoke",
+        SUSPICIOUS_ACTIVITY: "security:suspicious-activity",
+        FORCE_LOGOUT: "security:force-logout"
+    },
+
+    // Bot
+    BOT: {
+        MESSAGE: "bot:message",
+        RESPONSE: "bot:response",
+        COMMAND: "bot:command"
+    },
+
+    // Push Notifications
+    PUSH: {
+        REGISTER: "push:register",
+        UNREGISTER: "push:unregister",
+        SEND: "push:send",
+        DELIVERED: "push:delivered",
+        FAILED: "push:failed"
+    },
+
+    // System
+    SYSTEM: {
+        ERROR: "system:error",
+        MAINTENANCE: "system:maintenance",
+        ANNOUNCEMENT: "system:announcement"
+    }
+};
+
+module.exports = Object.freeze(SOCKET_EVENTS);
+
+
+
+const SOCKET_EVENTS = require("./constants/socketEvents");
+
+io.on("connection", (socket) => {
+
+    socket.on(SOCKET_EVENTS.MESSAGE.SEND, (data) => {
+
+        console.log("Message received:", data);
+
+        // Message save karne ke baad receiver ko bhejo
+        io.to(data.receiverId).emit(
+            SOCKET_EVENTS.MESSAGE.RECEIVED,
+            data
+        );
+
+    });
+
+});
