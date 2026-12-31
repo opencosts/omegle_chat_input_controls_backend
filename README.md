@@ -58,8 +58,10 @@ The page and text chat work over local Wi-Fi. Mobile browsers require a secure
 HTTPS context before granting camera and microphone access; use HTTPS to test
 video. To use separate HTTPS tunnels, set `VITE_DIRECT_API=true` and configure
 `VITE_API_BASE_URL` and `VITE_SOCKET_URL` to the backend's reachable HTTPS
-origin. Add the frontend's HTTPS origin to `CLIENT_ORIGINS`, then restart both
-dev servers.
+origin. The frontend adds `/api` to `VITE_API_BASE_URL` for HTTP requests. Set
+`CLIENT_ORIGINS` on the backend deployment to include the exact frontend
+origin (for example, `https://omeglefriends.com`), then redeploy the frontend
+and restart the backend.
 
 ## HTTP API
 
