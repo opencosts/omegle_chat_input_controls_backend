@@ -32,7 +32,7 @@ function createAdminAuthService(config, database) {
 
   function cookieOptions(maxAge, secure) {
     const sameSite = secure ? 'None' : 'Lax';
-    return `Path=/api/v1/admin; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+    return `Path=/api/v1/admin; HttpOnly; SameSite=${sameSite}; Max-Age=${maxAge}${secure ? '; Secure; Partitioned' : ''}`;
   }
 
   function setCookie(response, name, value, maxAge, secure) {

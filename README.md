@@ -38,7 +38,10 @@ If no connection URL is configured, chat still runs but persistent tracking and
 admin data are unavailable. Activity tracking additionally requires
 `IP_ENCRYPTION_KEY`. Admins sign in with a username and password stored in the
 separate `admin_users` collection/table; passwords are bcrypt-hashed and admin
-sessions use secure HTTP-only cookies. IP geolocation uses a local MaxMind
+sessions use secure HTTP-only cookies. Production cookies are partitioned for
+cross-site frontend/API deployments; for broader browser compatibility, serve
+the API from the frontend's site or proxy API requests through the same origin.
+IP geolocation uses a local MaxMind
 GeoLite2-City database configured with `GEOIP_DB_PATH`; IPs are not sent to an
 external geolocation provider.
 

@@ -66,6 +66,27 @@ test('admin username/password login creates a signed cookie session', async () =
 
   const cookie = headers.find(([, value]) => value.includes('admin_session='));
   assert.ok(cookie);
+  assert.match(cookie[1], /SameSite=Lax/);
+  assert.doesNotMatch(cookie[1], /; Secure(?:;|$)/);
+  assert.doesNotMatch(cookie[1], /; Partitioned(?:;|$)/);
+
+  const productionConfig = loadConfig({
+    NODE_ENV: 'production',
+    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
+    MYSQL_URL: 'mysql://user:password@localhost:3306/stranger_chat',
+  });
+  const productionAuth = createAdminAuthService(productionConfig, database);
+  const productionHeaders = [];
+  await productionAuth.login({ username: 'admin', password }, {
+    append(name, value) { productionHeaders.push([name, value]); },
+    set() {},
+  });
+  const productionCookie = productionHeaders.find(([, value]) => value.includes('admin_session='));
+  assert.ok(productionCookie);
+  assert.match(productionCookie[1], /SameSite=None/);
+  assert.match(productionCookie[1], /; Secure/);
+  assert.match(productionCookie[1], /; Partitioned/);
+
   const token = decodeURIComponent(cookie[1].match(/admin_session=([^;]+)/)[1]);
   const request = { get: () => `admin_session=${token}` };
   assert.deepEqual(adminAuth.verifySession(request), { subject: 'admin', username: 'admin' });
