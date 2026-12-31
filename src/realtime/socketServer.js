@@ -7,6 +7,10 @@ const { isAllowedOrigin } = require('../utils/allowedOrigin');
 const messageSchema = z.object({
   text: z.string().trim().min(1).max(2_000),
 }).strict();
+const typingSchema = z.object({
+  roomId: z.string().uuid(),
+  isTyping: z.boolean(),
+}).strict();
 const mediaStateSchema = z.object({
   roomId: z.string().uuid(),
   cameraEnabled: z.boolean(),
@@ -41,6 +45,7 @@ const EVENT_LIMITS = {
   'match:next': { limit: 5, windowMs: 10_000 },
   'match:cancel': { limit: 10, windowMs: 10_000 },
   'chat:send': { limit: 30, windowMs: 10_000 },
+  'chat:typing': { limit: 20, windowMs: 10_000 },
   'media:state': { limit: 20, windowMs: 10_000 },
   'webrtc:offer': { limit: 10, windowMs: 10_000 },
   'webrtc:answer': { limit: 10, windowMs: 10_000 },
@@ -225,6 +230,29 @@ function createSocketServer(httpServer, {
         id: randomUUID(),
         text: parsed.data.text,
         sentAt: new Date().toISOString(),
+      });
+    });
+
+    onEvent('chat:typing', async (payload) => {
+      const parsed = typingSchema.safeParse(payload);
+      if (!parsed.success) {
+        socketError(socket, 'INVALID_TYPING_STATE', 'The typing state is invalid.');
+        return;
+      }
+
+      const match = matcher.getMatch(guestId);
+      if (!match) {
+        socketError(socket, 'NOT_MATCHED', 'Typing state requires an active conversation.');
+        return;
+      }
+      if (match.roomId !== parsed.data.roomId) {
+        socketError(socket, 'STALE_SIGNAL', 'This typing state belongs to an ended conversation.');
+        return;
+      }
+
+      io.to(`guest:${match.peerId}`).emit('chat:typing', {
+        roomId: match.roomId,
+        isTyping: parsed.data.isTyping,
       });
     });
 

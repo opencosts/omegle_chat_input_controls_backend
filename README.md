@@ -86,6 +86,8 @@ Clients authenticate in the Socket.IO handshake with `auth: { token }`.
 - Server → client: `presence:count` with the live guest-session count
 - Client → server: `chat:send` with `{ text }`
 - Server → client: `chat:message` with `{ id, text, sentAt }`
+- Client → server: `chat:typing` with `{ roomId, isTyping }`
+- Server → matched peer: `chat:typing` with the same room-scoped state
 - Client → server: `media:state` with `{ roomId, cameraEnabled }`
 - Server → matched peer: `media:state` with the same room-scoped camera state
 - Client/server relay: `webrtc:offer`, `webrtc:answer`,

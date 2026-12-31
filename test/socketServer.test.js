@@ -66,9 +66,17 @@ test('matched guests exchange messages and WebRTC signals only through their mat
     assert.equal(firstResult.peerId, secondSession.guestId);
     assert.equal(secondResult.peerId, firstSession.guestId);
 
+    const typingStarted = waitFor(second, 'chat:typing');
+    first.emit('chat:typing', { roomId: firstResult.roomId, isTyping: true });
+    assert.deepEqual(await typingStarted, { roomId: firstResult.roomId, isTyping: true });
+
     const incomingMessage = waitFor(second, 'chat:message');
     first.emit('chat:send', { text: 'hello stranger' });
     assert.equal((await incomingMessage).text, 'hello stranger');
+
+    const typingStopped = waitFor(second, 'chat:typing');
+    first.emit('chat:typing', { roomId: firstResult.roomId, isTyping: false });
+    assert.deepEqual(await typingStopped, { roomId: firstResult.roomId, isTyping: false });
 
     const cameraDisabled = waitFor(second, 'media:state');
     first.emit('media:state', {
