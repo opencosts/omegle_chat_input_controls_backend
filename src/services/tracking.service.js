@@ -106,16 +106,22 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
     const sessionId = typeof socket.id === 'string' ? socket.id : randomUUID();
     const directAddress = privateData.normalizeIp(socket.handshake.address);
     const directAddressIsTrustedProxy = trustedProxyIps.has(directAddress.toLowerCase());
-    let remoteAddress = directAddressIsTrustedProxy
-      ? resolveForwardedAddress(socket.handshake.headers || {})
-      : directAddress;
+    const headers = socket.handshake.headers || {};
+    const usesTrustedProxyHops = config.trustedProxyHops > 0;
+    let remoteAddress = usesTrustedProxyHops
+      ? resolveSingleTrustedProxyAddress(headers)
+      : directAddressIsTrustedProxy
+        ? resolveForwardedAddress(headers)
+        : directAddress;
     if (!privateData.isPublicIp(remoteAddress)) remoteAddress = '';
     if (!privateData.isPublicIp(remoteAddress)) {
       socket.data.securityIpStored = false;
       logger?.warn?.({ userId: socket.data.guestId, sessionId },
-        'Skipping security IP history because the direct peer address is not globally routable');
+        'Skipping security IP history because a globally routable client address could not be resolved');
       if (config.nodeEnv === 'production') {
-        throw new Error('The direct peer address is not globally routable.');
+        throw new Error(usesTrustedProxyHops
+          ? 'The configured proxy did not provide a valid public client address.'
+          : 'The direct peer address is not globally routable.');
       }
       return false;
     }
@@ -163,6 +169,24 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
 
     const realIp = Array.isArray(headers['x-real-ip']) ? headers['x-real-ip'][0] : headers['x-real-ip'];
     return privateData.normalizeIp(realIp);
+  }
+
+  function resolveSingleTrustedProxyAddress(headers) {
+    const forwardedFor = Array.isArray(headers['x-forwarded-for'])
+      ? headers['x-forwarded-for'].join(',')
+      : headers['x-forwarded-for'];
+    if (typeof forwardedFor !== 'string' || !forwardedFor.trim()) return '';
+
+    const forwardedChain = forwardedFor.split(',');
+    const lastForwardedAddress = privateData.normalizeIp(forwardedChain[forwardedChain.length - 1].trim());
+    const realIpHeader = headers['x-real-ip'];
+    const realIp = privateData.normalizeIp(
+      Array.isArray(realIpHeader)
+        ? realIpHeader.length === 1 ? realIpHeader[0] : ''
+        : realIpHeader,
+    );
+    if (!lastForwardedAddress || !realIp || lastForwardedAddress !== realIp) return '';
+    return lastForwardedAddress;
   }
 
   async function recordSecurityHeartbeat(socket, now = new Date()) {

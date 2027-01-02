@@ -39,10 +39,13 @@ refused if security IP history cannot be persisted or the direct peer address
 is not globally routable. A configured database requires `IP_ENCRYPTION_KEY`;
 keep this stable across restarts so stored IPs remain decryptable. Set
 `SECURITY_IP_RETENTION_DAYS` to a value from
-1 to 90 (default 90). The backend stores only globally routable addresses.
-Forwarded headers are ignored unless the direct peer matches an exact address
-in `TRUSTED_PROXY_IPS` (default: loopback only); configure trusted proxies to
-overwrite or securely append `X-Forwarded-For`. Admins sign in with a username and password stored in the
+1 to 90 (default 90). The backend stores only globally routable addresses. Forwarded headers are
+ignored unless the direct peer matches an exact address in `TRUSTED_PROXY_IPS`
+(default: loopback only). If the API is reachable only through Hostinger CDN,
+set `TRUSTED_PROXY_HOPS=1`: the backend uses only the final `X-Forwarded-For`
+address and requires it to match `X-Real-IP`, ignoring earlier forwarded hops.
+Only enable this when direct origin access is blocked; otherwise clients may
+forge forwarded headers. Admins sign in with a username and password stored in the
 separate `admin_users` collection/table; passwords are bcrypt-hashed and admin
 sessions use secure HTTP-only cookies. Production cookies are partitioned for
 cross-site frontend/API deployments; for broader browser compatibility, serve

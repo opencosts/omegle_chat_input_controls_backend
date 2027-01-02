@@ -118,6 +118,7 @@ function createSocketServer(httpServer, {
         const knownFailureCodes = {
           'Security IP history storage is not configured.': 'SECURITY_IP_STORAGE_UNCONFIGURED',
           'The direct peer address is not globally routable.': 'SECURITY_IP_ADDRESS_UNAVAILABLE',
+          'The configured proxy did not provide a valid public client address.': 'SECURITY_IP_PROXY_HEADERS_INVALID',
           'Security IP encryption is not configured.': 'SECURITY_IP_ENCRYPTION_UNCONFIGURED',
         };
         const socketError = new Error('The guest session could not be securely initialized.');

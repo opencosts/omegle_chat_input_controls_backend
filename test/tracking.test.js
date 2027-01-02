@@ -429,6 +429,54 @@ test('security IP capture trusts forwarded client IPs only from configured proxy
   assert.equal(privateData.decryptIp(history.encryptedIp), '8.8.8.8');
 });
 
+test('security IP capture supports one trusted CDN hop and rejects inconsistent proxy headers', async () => {
+  const database = createMemoryDatabase();
+  const privateData = createPrivateDataService(Buffer.alloc(32, 11));
+  const tracking = createTrackingService({
+    config: {
+      nodeEnv: 'production',
+      securityIpRetentionDays: 90,
+      trustedProxyHops: 1,
+    },
+    database: { getDatabase: async () => database },
+    privateData,
+    geoIp: { lookup: async () => null },
+    logger: { error() {} },
+  });
+  const socket = {
+    id: 'socket-cdn-proxy',
+    data: { guestId: 'guest-cdn-proxy' },
+    handshake: {
+      address: '10.0.0.8',
+      headers: {
+        'x-forwarded-for': '203.0.113.25, 8.8.8.8',
+        'x-real-ip': '8.8.8.8',
+      },
+    },
+  };
+
+  assert.equal(await tracking.recordSecurityIp(socket), true);
+  const history = database.collection('security_ip_history').documents[0];
+  assert.equal(privateData.decryptIp(history.encryptedIp), '8.8.8.8');
+
+  const inconsistentHeaders = {
+    ...socket,
+    id: 'socket-cdn-proxy-invalid',
+    handshake: {
+      address: '10.0.0.8',
+      headers: {
+        'x-forwarded-for': '8.8.8.8, 1.1.1.1',
+        'x-real-ip': '8.8.8.8',
+      },
+    },
+  };
+  await assert.rejects(
+    tracking.recordSecurityIp(inconsistentHeaders),
+    /configured proxy did not provide a valid public client address/,
+  );
+  assert.equal(database.collection('security_ip_history').documents.length, 1);
+});
+
 test('stranger connection records require both users to opt in and are removed when consent is revoked', async () => {
   const database = createMemoryDatabase();
   const encryptionKey = Buffer.alloc(32, 5);

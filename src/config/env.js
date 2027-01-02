@@ -26,6 +26,7 @@ const environmentSchema = z.object({
   IP_ENCRYPTION_KEY: z.string().default(''),
   GEOIP_DB_PATH: z.string().default(''),
   TRUSTED_PROXY_IPS: z.string().default('127.0.0.1,::1'),
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(1).default(0),
 });
 
 function loadConfig(environment = process.env) {
@@ -91,6 +92,7 @@ function loadConfig(environment = process.env) {
       : null,
     geoIpDbPath: config.GEOIP_DB_PATH,
     trustedProxyIps,
+    trustedProxyHops: config.TRUSTED_PROXY_HOPS,
     trackingConfigured: Boolean(databaseConfigured && config.IP_ENCRYPTION_KEY),
     securityIpLoggingConfigured: Boolean(databaseConfigured && config.IP_ENCRYPTION_KEY),
     adminAuthConfigured: databaseConfigured,
