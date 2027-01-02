@@ -17,6 +17,8 @@ const environmentSchema = z.object({
   TURN_SHARED_SECRET: z.string().default(''),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   GUEST_SESSION_RATE_LIMIT: z.coerce.number().int().positive().default(20),
+  IDENTIFIABLE_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
+  CONVERSATION_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
   MONGODB_URI: z.string().default(''),
   MONGODB_DATABASE: z.string().default('stranger_chat'),
   IP_ENCRYPTION_KEY: z.string().default(''),
@@ -66,6 +68,8 @@ function loadConfig(environment = process.env) {
     turnSharedSecret: config.TURN_SHARED_SECRET,
     rateLimitWindowMs: config.RATE_LIMIT_WINDOW_MS,
     guestSessionRateLimit: config.GUEST_SESSION_RATE_LIMIT,
+    identifiableRetentionDays: config.IDENTIFIABLE_RETENTION_DAYS,
+    conversationRetentionDays: config.CONVERSATION_RETENTION_DAYS,
     mongoUri: config.MONGODB_URI,
     mongoDatabase: config.MONGODB_DATABASE,
     ipEncryptionKey: config.IP_ENCRYPTION_KEY

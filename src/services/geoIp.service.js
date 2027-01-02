@@ -23,6 +23,7 @@ function createGeoIpService(config) {
       longitude: Number.isFinite(location.longitude) ? location.longitude : null,
       accuracyRadiusKm: Number.isFinite(location.accuracy_radius) ? location.accuracy_radius : null,
       isp: result.traits?.isp || result.traits?.organization || null,
+      timeZone: location.time_zone || null,
       source: 'ip-approximate',
     };
   }

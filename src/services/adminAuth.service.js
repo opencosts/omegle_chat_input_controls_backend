@@ -103,6 +103,40 @@ function createAdminAuthService(config, database) {
     }
   }
 
+  function createSocketToken(request) {
+    const admin = verifySession(request);
+    if (!admin) throw new HttpError(401, 'Admin authentication is required.', 'ADMIN_AUTH_REQUIRED');
+    return jwt.sign({
+      type: 'admin',
+      role: 'admin',
+      username: admin.username,
+    }, config.jwtSecret, {
+      subject: admin.subject,
+      issuer: config.jwtIssuer,
+      audience: 'stranger-chat-admin-socket',
+      expiresIn: 120,
+    });
+  }
+
+  function verifySocketToken(token) {
+    if (typeof token !== 'string' || !token) return null;
+    try {
+      const claims = jwt.verify(token, config.jwtSecret, {
+        issuer: config.jwtIssuer,
+        audience: 'stranger-chat-admin-socket',
+      });
+      if (claims.type !== 'admin' || claims.role !== 'admin'
+        || typeof claims.sub !== 'string' || typeof claims.username !== 'string') return null;
+      return {
+        subject: claims.sub,
+        username: claims.username,
+        expiresAt: claims.exp * 1000,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   function requireAdmin(request, _response, next) {
     if (!isConfigured()) {
       next(new HttpError(503, 'Admin sign-in is not configured.', 'ADMIN_AUTH_UNAVAILABLE'));
@@ -125,6 +159,8 @@ function createAdminAuthService(config, database) {
     isConfigured,
     login,
     verifySession,
+    createSocketToken,
+    verifySocketToken,
     requireAdmin,
     logout,
     recordAudit,

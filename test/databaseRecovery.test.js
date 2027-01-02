@@ -47,16 +47,18 @@ test('database recovery closes stale sessions and conversations once', async () 
   const recoveredAt = new Date('2026-12-30T12:00:00.000Z');
   const startedAt = new Date(recoveredAt.getTime() - 5_000);
   const lastSeenAt = new Date(recoveredAt.getTime() - 60_000);
+  const connectedAt = new Date(lastSeenAt.getTime() - 45_000);
   const database = createDatabase({
-    user_sessions: [{ sessionId: 'session-one', lastSeenAt }],
-    users: [{ userId: 'guest-one', activeConnections: 2, totalConversationDurationMs: 10, lastSeenAt }],
+    user_sessions: [{ sessionId: 'session-one', userId: 'guest-one', connectedAt, lastSeenAt }],
+    users: [{ userId: 'guest-one', activeConnections: 2, totalConversationDurationMs: 10, totalOnlineDurationMs: 0, lastSeenAt }],
     conversations: [{ _id: 'room-one', startedAt, status: 'active' }],
     strangers: [{ connectionId: 'room-one', status: 'active' }],
     conversation_participants: [{ conversationId: 'room-one', userId: 'guest-one' }],
   });
 
-  await recoverPersistentData(database, recoveredAt);
-  await recoverPersistentData(database, recoveredAt);
+  const retention = { identifiableRetentionDays: 7, conversationRetentionDays: 14 };
+  await recoverPersistentData(database, recoveredAt, retention);
+  await recoverPersistentData(database, recoveredAt, retention);
 
   const session = (await database.collection('user_sessions').find({}).toArray())[0];
   const user = (await database.collection('users').find({}).toArray())[0];
@@ -64,14 +66,17 @@ test('database recovery closes stale sessions and conversations once', async () 
   const participant = (await database.collection('conversation_participants').find({}).toArray())[0];
   const stranger = (await database.collection('strangers').find({}).toArray())[0];
   assert.equal(session.disconnectReason, 'server-restart');
-  assert.equal(session.expiresAt.getTime(), lastSeenAt.getTime() + 30 * 24 * 60 * 60 * 1000);
+  assert.equal(session.expiresAt.getTime(), lastSeenAt.getTime() + 7 * 24 * 60 * 60 * 1000);
+  assert.equal(session.onlineDurationMs, 45_000);
   assert.equal(user.activeConnections, 0);
   assert.equal(user.isOnline, false);
   assert.equal(user.totalConversationDurationMs, 5_010);
+  assert.equal(user.totalOnlineDurationMs, 45_000);
   assert.equal(conversation.status, 'interrupted');
   assert.equal(conversation.durationMs, 5_000);
   assert.equal(stranger.status, 'interrupted');
   assert.equal(stranger.durationMs, 5_000);
-  assert.equal(stranger.expiresAt.getTime(), recoveredAt.getTime() + 30 * 24 * 60 * 60 * 1000);
-  assert.equal(participant.expiresAt.getTime(), recoveredAt.getTime() + 30 * 24 * 60 * 60 * 1000);
+  assert.equal(conversation.expiresAt.getTime(), recoveredAt.getTime() + 14 * 24 * 60 * 60 * 1000);
+  assert.equal(stranger.expiresAt.getTime(), recoveredAt.getTime() + 7 * 24 * 60 * 60 * 1000);
+  assert.equal(participant.expiresAt.getTime(), recoveredAt.getTime() + 7 * 24 * 60 * 60 * 1000);
 });

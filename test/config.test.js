@@ -15,6 +15,8 @@ test('environment config applies safe defaults and ignores legacy Redis settings
   assert.equal(config.databaseConfigured, false);
   assert.equal(config.trackingConfigured, false);
   assert.equal(config.adminAuthConfigured, false);
+  assert.equal(config.identifiableRetentionDays, 30);
+  assert.equal(config.conversationRetentionDays, 90);
   assert.throws(() => loadConfig({ NODE_ENV: 'test' }), /JWT_SECRET/);
   const configWithLegacySetting = loadConfig({
     NODE_ENV: 'test',
@@ -31,6 +33,19 @@ test('environment config applies safe defaults and ignores legacy Redis settings
   assert.equal(mysqlConfig.databaseConfigured, true);
   assert.equal(mysqlConfig.trackingConfigured, true);
   assert.equal(mysqlConfig.adminAuthConfigured, true);
+  const customRetentionConfig = loadConfig({
+    NODE_ENV: 'test',
+    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
+    IDENTIFIABLE_RETENTION_DAYS: '14',
+    CONVERSATION_RETENTION_DAYS: '180',
+  });
+  assert.equal(customRetentionConfig.identifiableRetentionDays, 14);
+  assert.equal(customRetentionConfig.conversationRetentionDays, 180);
+  assert.throws(() => loadConfig({
+    NODE_ENV: 'test',
+    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
+    IDENTIFIABLE_RETENTION_DAYS: '0',
+  }), /IDENTIFIABLE_RETENTION_DAYS/);
   const mysqlService = createDatabaseService(mysqlConfig);
   assert.equal(mysqlService.configured, true);
   assert.equal(createDatabaseService(config).configured, false);

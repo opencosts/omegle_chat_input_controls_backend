@@ -1,18 +1,32 @@
 const IDENTIFIABLE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const CONVERSATION_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 
-async function recoverPersistentData(database, recoveredAt = new Date()) {
+async function recoverPersistentData(database, recoveredAt = new Date(), {
+  identifiableRetentionDays = 30,
+  conversationRetentionDays = 90,
+} = {}) {
+  const identifiableRetentionMs = identifiableRetentionDays * 24 * 60 * 60 * 1000;
+  const conversationRetentionMs = conversationRetentionDays * 24 * 60 * 60 * 1000;
   const sessions = await database.collection('user_sessions')
     .find({ disconnectedAt: { $exists: false } }).toArray();
+  const onlineDurationByUser = new Map();
   await Promise.all(sessions.map((session) => database.collection('user_sessions').updateOne(
     { sessionId: session.sessionId, disconnectedAt: { $exists: false } },
     {
       $set: {
         disconnectedAt: recoveredAt,
         disconnectReason: 'server-restart',
-        expiresAt: new Date(session.lastSeenAt.getTime() + IDENTIFIABLE_RETENTION_MS),
+        onlineDurationMs: Math.max(0, session.lastSeenAt.getTime() - session.connectedAt.getTime()),
+        expiresAt: new Date(session.lastSeenAt.getTime() + identifiableRetentionMs),
       },
     },
+  ).then(() => {
+    const durationMs = Math.max(0, session.lastSeenAt.getTime() - session.connectedAt.getTime());
+    onlineDurationByUser.set(session.userId, (onlineDurationByUser.get(session.userId) || 0) + durationMs);
+  })));
+  await Promise.all([...onlineDurationByUser].map(([userId, durationMs]) => database.collection('users').updateOne(
+    { userId },
+    { $inc: { totalOnlineDurationMs: durationMs } },
   )));
 
   const onlineUsers = await database.collection('users')
@@ -23,7 +37,7 @@ async function recoverPersistentData(database, recoveredAt = new Date()) {
       $set: {
         activeConnections: 0,
         isOnline: false,
-        expiresAt: new Date(user.lastSeenAt.getTime() + IDENTIFIABLE_RETENTION_MS),
+        expiresAt: new Date(user.lastSeenAt.getTime() + identifiableRetentionMs),
       },
     },
   )));
@@ -32,11 +46,11 @@ async function recoverPersistentData(database, recoveredAt = new Date()) {
     .find({ status: 'active' }).toArray();
   if (!openConversations.length) return;
 
-  const expiresAt = new Date(recoveredAt.getTime() + CONVERSATION_RETENTION_MS);
-  const participantExpiresAt = new Date(recoveredAt.getTime() + IDENTIFIABLE_RETENTION_MS);
+  const expiresAt = new Date(recoveredAt.getTime() + conversationRetentionMs);
+  const participantExpiresAt = new Date(recoveredAt.getTime() + identifiableRetentionMs);
   const durationsByUser = new Map();
   const conversationIds = openConversations.map((conversation) => conversation._id);
-  const strangerExpiresAt = new Date(recoveredAt.getTime() + IDENTIFIABLE_RETENTION_MS);
+  const strangerExpiresAt = new Date(recoveredAt.getTime() + identifiableRetentionMs);
 
   for (const conversation of openConversations) {
     const durationMs = Math.max(0, recoveredAt.getTime() - conversation.startedAt.getTime());

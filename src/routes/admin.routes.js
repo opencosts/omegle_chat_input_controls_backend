@@ -15,6 +15,12 @@ const strangerListQuerySchema = z.object({
   userId: z.string().trim().min(1).max(128).optional(),
   from: dateSchema,
   to: dateSchema,
+  search: z.string().trim().max(200).optional(),
+  country: z.string().trim().max(100).optional(),
+  city: z.string().trim().max(100).optional(),
+  status: z.enum(['active', 'inactive']).optional(),
+  minConnections: z.coerce.number().int().min(0).max(1_000_000).optional(),
+  sort: z.enum(['latest', 'connections', 'firstSeen']).default('latest'),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 }).strict();
@@ -27,6 +33,11 @@ const locationListQuerySchema = paginationSchema.extend({
   userId: z.string().trim().min(1).max(128).optional(),
   source: z.enum(['ip-approximate']).optional(),
 });
+const locationLookupBodySchema = paginationSchema.extend({
+  userId: z.string().trim().min(1).max(128).optional(),
+  source: z.enum(['ip-approximate']).optional(),
+  ip: z.string().trim().min(1).max(45),
+}).strict();
 
 function parseQuery(schema, request) {
   const result = schema.safeParse(request.query);
@@ -34,6 +45,12 @@ function parseQuery(schema, request) {
   if (result.data.from && result.data.to && new Date(result.data.from) > new Date(result.data.to)) {
     throw new HttpError(400, 'The start date must be before the end date.', 'INVALID_DATE_RANGE');
   }
+  return result.data;
+}
+
+function parseBody(schema, request) {
+  const result = schema.safeParse(request.body);
+  if (!result.success) throw new HttpError(400, 'The requested filter or pagination is invalid.', 'INVALID_REQUEST_BODY');
   return result.data;
 }
 
@@ -72,6 +89,23 @@ function createAdminRouter({ database, adminAuth, adminData }) {
     const query = parseQuery(dateRangeSchema, request);
     response.json({ success: true, data: await adminData.getDashboard(query), meta: {} });
   }));
+  router.get('/dashboard/live', asyncRoute(async (_request, response) => {
+    response.set('Cache-Control', 'no-store');
+    response.json({ success: true, data: await adminData.getRealtimeDashboard(), meta: {} });
+  }));
+  router.get('/active-users', asyncRoute(async (request, response) => {
+    const query = parseQuery(paginationSchema, request);
+    response.set('Cache-Control', 'no-store');
+    response.json({ success: true, data: await adminData.listActiveUsers(query), meta: {} });
+  }));
+  router.get('/dashboard/socket-token', (request, response) => {
+    response.set('Cache-Control', 'no-store');
+    response.json({
+      success: true,
+      data: { token: adminAuth.createSocketToken(request) },
+      meta: {},
+    });
+  });
   router.get('/users', asyncRoute(async (request, response) => {
     const query = parseQuery(listQuerySchema, request);
     response.json({ success: true, data: await adminData.listUsers(query), meta: {} });
@@ -100,6 +134,11 @@ function createAdminRouter({ database, adminAuth, adminData }) {
   router.get('/locations', asyncRoute(async (request, response) => {
     const query = parseQuery(locationListQuerySchema, request);
     response.json({ success: true, data: await adminData.listLocations(query), meta: {} });
+  }));
+  router.post('/locations/lookup', asyncRoute(async (request, response) => {
+    const body = parseBody(locationLookupBodySchema, request);
+    response.set('Cache-Control', 'no-store');
+    response.json({ success: true, data: await adminData.listLocations(body), meta: {} });
   }));
   router.get('/analytics', asyncRoute(async (request, response) => {
     const query = parseQuery(dateRangeSchema, request);

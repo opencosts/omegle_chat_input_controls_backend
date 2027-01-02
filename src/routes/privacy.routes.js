@@ -6,7 +6,7 @@ const { HttpError } = require('../utils/httpError');
 
 const consentSchema = z.object({ activityTracking: z.boolean() }).strict();
 
-function createPrivacyRouter({ tokenService, tracking }) {
+function createPrivacyRouter({ tokenService, tracking, config }) {
   const router = express.Router();
   const requireGuestSession = createGuestAuthMiddleware(tokenService);
   const privacyRateLimit = rateLimit({
@@ -22,8 +22,8 @@ function createPrivacyRouter({ tokenService, tracking }) {
       success: true,
       data: {
         trackingAvailable: tracking.configured,
-        identifiableRetentionDays: 30,
-        conversationRetentionDays: 90,
+        identifiableRetentionDays: config.identifiableRetentionDays || 30,
+        conversationRetentionDays: config.conversationRetentionDays || 90,
         messageContentStored: false,
         audioVideoStored: false,
       },

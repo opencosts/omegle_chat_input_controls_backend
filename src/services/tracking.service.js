@@ -5,6 +5,10 @@ const IDENTIFIABLE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const CONVERSATION_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 
 function readUserAgent(userAgent = '') {
+  const browserMatch = userAgent.match(/Edg\/([\d.]+)/)
+    || userAgent.match(/Firefox\/([\d.]+)/)
+    || userAgent.match(/Chrome\/([\d.]+)/)
+    || userAgent.match(/Version\/([\d.]+)/);
   const browser = /Edg\//.test(userAgent) ? 'Edge'
     : /Firefox\//.test(userAgent) ? 'Firefox'
       : /Chrome\//.test(userAgent) ? 'Chrome'
@@ -19,10 +23,12 @@ function readUserAgent(userAgent = '') {
   const deviceType = /iPad|Tablet|PlayBook|Silk/.test(userAgent) ? 'tablet'
     : /Mobile|iPhone|Android/.test(userAgent) ? 'mobile'
       : 'desktop';
-  return { browser, operatingSystem, deviceType };
+  return { browser, browserVersion: browserMatch?.[1] || null, operatingSystem, deviceType };
 }
 
 function createTrackingService({ config, database, privateData, geoIp, logger }) {
+  const IDENTIFIABLE_RETENTION_MS = (config.identifiableRetentionDays || 30) * 24 * 60 * 60 * 1000;
+  const CONVERSATION_RETENTION_MS = (config.conversationRetentionDays || 90) * 24 * 60 * 60 * 1000;
   const connectedSockets = new Map();
   const activeConversationParticipants = new Map();
   const pendingOperations = new Map();
@@ -100,6 +106,7 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
           region: location.region || null,
           city: location.city || null,
           isp: location.isp || null,
+          timeZone: location.timeZone || null,
           updatedAt: now,
           expiresAt: new Date(now.getTime() + IDENTIFIABLE_RETENTION_MS),
         },
@@ -249,6 +256,7 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
           isOnline: true,
           encryptedIp,
           ipHash: encryptedIp?.hash || null,
+          ipVersion: remoteAddress ? (remoteAddress.includes(':') ? 6 : 4) : null,
           ...clientInfo,
           ipLocation,
           expiresAt,
@@ -262,6 +270,7 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
           totalTextChats: 0,
           totalCompletedCalls: 0,
           totalConversationDurationMs: 0,
+          totalOnlineDurationMs: 0,
         },
         $inc: { totalSessions: 1, activeConnections: 1 },
       });
@@ -271,6 +280,8 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
       connectedAt: now,
       lastSeenAt: now,
       encryptedIp,
+      ipVersion: remoteAddress ? (remoteAddress.includes(':') ? 6 : 4) : null,
+      ipLocation,
       ...clientInfo,
       expiresAt,
     });
@@ -297,6 +308,134 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
     if (!sockets.size) connectedSockets.delete(socket.data.guestId);
   }
 
+  async function recordHeartbeat(socket) {
+    const now = new Date();
+    socket.data.lastHeartbeatAt = now;
+
+    return withTrackingOperation(
+      [socket.data.guestId],
+      () => recordHeartbeatInternal(socket, now),
+    );
+  }
+
+  async function recordHeartbeatInternal(socket, now) {
+    const database = await getDatabase();
+    const userId = socket.data.guestId;
+    const sessionId = socket.data.trackingSessionId;
+    if (!database || !sessionId || !await hasConsent(database, userId)) return;
+
+    const expiresAt = new Date(now.getTime() + IDENTIFIABLE_RETENTION_MS);
+    await Promise.all([
+      database.collection('user_sessions').updateOne(
+        { sessionId, userId, disconnectedAt: { $exists: false } },
+        { $set: { lastSeenAt: now, expiresAt } },
+      ),
+      database.collection('users').updateOne(
+        { userId },
+        { $set: { lastHeartbeatAt: now, lastSeenAt: now, isOnline: true, expiresAt } },
+      ),
+    ]);
+  }
+
+  function getLiveStats() {
+    const now = Date.now();
+    const activeUserIds = new Set();
+    let activeSessions = 0;
+    for (const [userId, sockets] of connectedSockets) {
+      for (const socket of sockets) {
+        if (socket.data.lastHeartbeatAt
+          && now - socket.data.lastHeartbeatAt.getTime() <= 60_000) {
+          activeUserIds.add(userId);
+          activeSessions += 1;
+        }
+      }
+    }
+    return {
+      currentlyActiveUsers: activeSessions,
+      totalOnlineStrangers: activeUserIds.size,
+      activeSessions,
+      activeVideoChats: [...activeConversationParticipants.values()]
+        .filter((conversation) => conversation.type === 'video').length,
+    };
+  }
+
+  async function getActiveUsers() {
+    const now = Date.now();
+    const activeUsers = new Map();
+    for (const [userId, sockets] of connectedSockets) {
+      let connectedAt = null;
+      let lastActivityAt = null;
+      for (const socket of sockets) {
+        const heartbeatAt = socket.data.lastHeartbeatAt instanceof Date
+          ? socket.data.lastHeartbeatAt.getTime()
+          : new Date(socket.data.lastHeartbeatAt).getTime();
+        if (!Number.isFinite(heartbeatAt) || now - heartbeatAt > 60_000) continue;
+        const socketConnectedAt = socket.data.connectedAt instanceof Date
+          ? socket.data.connectedAt.getTime()
+          : new Date(socket.data.connectedAt || heartbeatAt).getTime();
+        connectedAt = connectedAt === null || socketConnectedAt < connectedAt
+          ? socketConnectedAt
+          : connectedAt;
+        lastActivityAt = lastActivityAt === null || heartbeatAt > lastActivityAt
+          ? heartbeatAt
+          : lastActivityAt;
+      }
+      if (connectedAt === null || lastActivityAt === null) continue;
+      activeUsers.set(userId, {
+        userId,
+        connectionStatus: 'active',
+        connectedAt: new Date(connectedAt).toISOString(),
+        lastActivityAt: new Date(lastActivityAt).toISOString(),
+        connectionDurationMs: Math.max(0, now - connectedAt),
+        activeChat: null,
+        ipAddress: null,
+        ipLocation: null,
+      });
+    }
+
+    for (const [roomId, conversation] of activeConversationParticipants) {
+      if (!conversation.userIds.every((userId) => activeUsers.has(userId))) continue;
+      for (const userId of conversation.userIds) {
+        const user = activeUsers.get(userId);
+        const connectedStrangerId = conversation.userIds.find((participantId) => participantId !== userId);
+        user.activeChat = {
+          roomId,
+          connectedStrangerId,
+          type: conversation.type,
+          startedAt: conversation.startedAt.toISOString(),
+          connectionDurationMs: Math.max(0, now - conversation.startedAt.getTime()),
+        };
+      }
+    }
+
+    const db = await getDatabase();
+    if (db && activeUsers.size) {
+      const nowDate = new Date(now);
+      const userIds = [...activeUsers.keys()];
+      const consents = await db.collection('tracking_consents')
+        .find({ userId: { $in: userIds }, active: true, expiresAt: { $gt: nowDate } })
+        .project({ userId: 1 })
+        .toArray();
+      const consentedIds = consents.map((consent) => consent.userId);
+      const records = consentedIds.length
+        ? await db.collection('users').find({ userId: { $in: consentedIds } })
+          .project({ userId: 1, encryptedIp: 1, ipLocation: 1 })
+          .toArray()
+        : [];
+      const recordsById = new Map(records.map((record) => [record.userId, record]));
+      for (const userId of consentedIds) {
+        const record = recordsById.get(userId);
+        if (!record) continue;
+        const activeUser = activeUsers.get(userId);
+        activeUser.ipAddress = privateData.decryptIp(record.encryptedIp);
+        activeUser.ipLocation = record.ipLocation || null;
+      }
+    }
+
+    return [...activeUsers.values()]
+      .sort((left, right) => right.lastActivityAt.localeCompare(left.lastActivityAt));
+  }
+
   async function recordDisconnected(socket, reason) {
     return withTrackingOperation(
       [socket.data.guestId],
@@ -317,6 +456,8 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
       { $set: { disconnectedAt: now, disconnectReason: reason, lastSeenAt: now, expiresAt } },
     );
     if (!sessionResult.modifiedCount) return;
+    const session = await database.collection('user_sessions').findOne({ sessionId, userId });
+    const onlineDurationMs = Math.max(0, now.getTime() - session.connectedAt.getTime());
 
     const activeConnections = {
       $max: [0, { $subtract: [{ $ifNull: ['$activeConnections', 0] }, 1] }],
@@ -332,6 +473,14 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
         },
       }],
     );
+    await database.collection('users').updateOne(
+      { userId },
+      { $inc: { totalOnlineDurationMs: onlineDurationMs } },
+    );
+    await database.collection('user_sessions').updateOne(
+      { sessionId, userId },
+      { $set: { onlineDurationMs } },
+    );
     await recordActivity(database, userId, 'user:disconnected', {
       sessionId,
       timestamp: now,
@@ -340,17 +489,18 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
   }
 
   async function recordConversationStarted({ roomId, userIds, type }) {
-    activeConversationParticipants.set(roomId, userIds);
+    const startedAt = new Date();
+    activeConversationParticipants.set(roomId, { userIds, type, startedAt });
     return withTrackingOperation(userIds, async () => {
       await ensureConsentSessions(userIds);
-      await recordConversationStartedInternal({ roomId, userIds, type });
+      await recordConversationStartedInternal({ roomId, userIds, type, startedAt });
     });
   }
 
-  async function recordConversationStartedInternal({ roomId, userIds, type }) {
+  async function recordConversationStartedInternal({ roomId, userIds, type, startedAt }) {
     const database = await getDatabase();
     if (!database || !['video', 'text'].includes(type)) return;
-    const now = new Date();
+    const now = startedAt || new Date();
     const consents = await database.collection('tracking_consents')
       .find({ userId: { $in: userIds }, active: true, expiresAt: { $gt: now } })
       .project({ userId: 1 })
@@ -419,17 +569,11 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
 
     if (userIds.length === 2 && validParticipants.length === 2) {
       const [userAId, userBId] = userIds;
-      const userA = usersById.get(userAId);
-      const userB = usersById.get(userBId);
       await database.collection('strangers').insertOne({
         _id: roomId,
         connectionId: roomId,
         userAId,
         userBId,
-        userAIp: userA?.encryptedIp || null,
-        userBIp: userB?.encryptedIp || null,
-        userALocation: userA?.ipLocation || null,
-        userBLocation: userB?.ipLocation || null,
         type,
         connectedAt: now,
         status: 'active',
@@ -469,7 +613,9 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
   }
 
   async function recordConversationEnded(roomId, reason) {
-    const userIds = activeConversationParticipants.get(roomId) || [];
+    const conversation = activeConversationParticipants.get(roomId);
+    const userIds = conversation?.userIds || [];
+    activeConversationParticipants.delete(roomId);
     return withTrackingOperation(userIds, () => recordConversationEndedInternal(roomId, reason))
       .finally(() => activeConversationParticipants.delete(roomId));
   }
@@ -548,6 +694,9 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
     getConsent,
     registerSocket,
     unregisterSocket,
+    recordHeartbeat,
+    getLiveStats,
+    getActiveUsers,
     recordConnected,
     recordDisconnected,
     recordConversationStarted,

@@ -90,4 +90,10 @@ test('admin username/password login creates a signed cookie session', async () =
   const token = decodeURIComponent(cookie[1].match(/admin_session=([^;]+)/)[1]);
   const request = { get: () => `admin_session=${token}` };
   assert.deepEqual(adminAuth.verifySession(request), { subject: 'admin', username: 'admin' });
+  const socketToken = adminAuth.createSocketToken(request);
+  const socketSession = adminAuth.verifySocketToken(socketToken);
+  assert.equal(socketSession.subject, 'admin');
+  assert.equal(socketSession.username, 'admin');
+  assert.ok(socketSession.expiresAt > Date.now());
+  assert.equal(adminAuth.verifySocketToken(token), null);
 });

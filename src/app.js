@@ -80,7 +80,7 @@ function createApp({
   app.get('/api/v1/config', requireGuestSession, configController.getClientConfig);
   if (tracking) {
     const { createPrivacyRouter } = require('./routes/privacy.routes');
-    app.use('/api/v1/privacy', createPrivacyRouter({ tokenService, tracking }));
+    app.use('/api/v1/privacy', createPrivacyRouter({ tokenService, tracking, config }));
   }
   if (adminAuth) {
     const { createAdminAuthRouter } = require('./routes/adminAuth.routes');

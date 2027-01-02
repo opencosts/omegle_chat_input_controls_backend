@@ -185,7 +185,9 @@ test('opted-in tracking encrypts IPs and stores idempotent conversation metadata
   assert.notEqual(storedUser.encryptedIp.value, '203.0.113.7');
   assert.equal(privateData.decryptIp(storedUser.encryptedIp), '203.0.113.7');
   assert.equal(storedUser.browser, 'Chrome');
+  assert.equal(storedUser.browserVersion, '124.0');
   assert.equal(storedUser.deviceType, 'desktop');
+  assert.equal(storedUser.ipVersion, 4);
   assert.deepEqual(await tracking.getConsent('guest-one'), { trackingAvailable: true, granted: true });
   const ipLocations = await database.collection('user_locations').find({ userId: 'guest-one' }).toArray();
   assert.equal(ipLocations.length, 1);
@@ -196,6 +198,7 @@ test('opted-in tracking encrypts IPs and stores idempotent conversation metadata
     userIds: ['guest-one', 'guest-two'],
     type: 'video',
   });
+  assert.equal(tracking.getLiveStats().activeVideoChats, 1);
   await tracking.recordConversationStarted({
     roomId: 'room-one',
     userIds: ['guest-one', 'guest-two'],
@@ -214,6 +217,7 @@ test('opted-in tracking encrypts IPs and stores idempotent conversation metadata
   assert.equal(await database.collection('users').findOne({ userId: 'guest-two' }), null);
 
   await tracking.recordConversationEnded('room-one', 'peer-disconnected');
+  assert.equal(tracking.getLiveStats().activeVideoChats, 0);
   await tracking.recordConversationEnded('room-one', 'peer-disconnected');
   const finished = await database.collection('conversations').findOne({ _id: 'room-one' });
   const updatedUser = await database.collection('users').findOne({ userId: 'guest-one' });
@@ -240,6 +244,60 @@ test('opted-in tracking encrypts IPs and stores idempotent conversation metadata
   assert.equal(anonymizedConversation.userId, undefined);
   assert.equal(anonymizedConversation.participants, undefined);
   tracking.unregisterSocket(socket);
+});
+
+test('live presence counts only sockets with a recent authenticated-session heartbeat', async () => {
+  const tracking = createTrackingService({
+    config: { trackingConfigured: false },
+    database: { getDatabase: async () => null },
+    privateData: createPrivateDataService(null),
+    geoIp: { lookup: async () => null },
+    logger: { error() {} },
+  });
+  const socket = { id: 'heartbeat-socket', data: { guestId: 'guest-heartbeat' } };
+  tracking.registerSocket(socket);
+  assert.equal(tracking.getLiveStats().currentlyActiveUsers, 0);
+
+  await tracking.recordHeartbeat(socket);
+  assert.equal(tracking.getLiveStats().currentlyActiveUsers, 1);
+  assert.equal(tracking.getLiveStats().totalOnlineStrangers, 1);
+
+  socket.data.lastHeartbeatAt = new Date(Date.now() - 61_000);
+  assert.equal(tracking.getLiveStats().currentlyActiveUsers, 0);
+  tracking.unregisterSocket(socket);
+});
+
+test('active user list includes current room metadata only for heartbeat-validated users', async () => {
+  const tracking = createTrackingService({
+    config: { trackingConfigured: false },
+    database: { getDatabase: async () => null },
+    privateData: createPrivateDataService(null),
+    geoIp: { lookup: async () => null },
+    logger: { error() {} },
+  });
+  const sockets = ['guest-active-one', 'guest-active-two'].map((guestId) => ({
+    id: `${guestId}-socket`,
+    data: { guestId, connectedAt: new Date(Date.now() - 5_000) },
+  }));
+  sockets.forEach((socket) => tracking.registerSocket(socket));
+  await Promise.all(sockets.map((socket) => tracking.recordHeartbeat(socket)));
+  await tracking.recordConversationStarted({
+    roomId: 'room-active',
+    userIds: sockets.map((socket) => socket.data.guestId),
+    type: 'video',
+  });
+
+  const activeUsers = await tracking.getActiveUsers();
+  assert.equal(activeUsers.length, 2);
+  assert.equal(activeUsers[0].connectionStatus, 'active');
+  assert.equal(activeUsers[0].activeChat.roomId, 'room-active');
+  assert.equal(activeUsers[0].activeChat.type, 'video');
+  assert.equal(activeUsers[0].ipAddress, null);
+  assert.ok(activeUsers[0].connectionDurationMs >= 0);
+
+  await tracking.recordConversationEnded('room-active', 'peer-left');
+  assert.equal((await tracking.getActiveUsers())[0].activeChat, null);
+  sockets.forEach((socket) => tracking.unregisterSocket(socket));
 });
 
 test('IP values are authenticated ciphertext and normalized only when valid', () => {
@@ -277,11 +335,12 @@ test('stranger connection records require both users to opt in and are removed w
     type: 'video',
   });
   const connection = await database.collection('strangers').findOne({ connectionId: 'room-consented' });
+  const guestA = await database.collection('users').findOne({ userId: 'guest-a' });
   assert.equal(connection.userAId, 'guest-a');
   assert.equal(connection.userBId, 'guest-b');
-  assert.notEqual(connection.userAIp.value, '203.0.113.1');
-  assert.equal(privateData.decryptIp(connection.userAIp), '203.0.113.1');
-  assert.equal(connection.userALocation.city, 'Example City');
+  assert.equal(connection.userAIp, undefined);
+  assert.equal(privateData.decryptIp(guestA.encryptedIp), '203.0.113.1');
+  assert.equal(guestA.ipLocation.city, 'Example City');
 
   await tracking.recordConversationEnded('room-consented', 'peer-disconnected');
   const completed = await database.collection('strangers').findOne({ connectionId: 'room-consented' });

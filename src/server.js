@@ -61,6 +61,8 @@ async function startServer() {
     matchmaking,
     tokenService,
     tracking,
+    adminAuth,
+    adminData,
     logger,
   });
 

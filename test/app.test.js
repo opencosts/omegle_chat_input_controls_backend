@@ -47,6 +47,19 @@ test('guest session issues a token and config requires it', async () => {
   ]);
 });
 
+test('privacy disclosure reports configured retention periods', async () => {
+  const privacyApp = createApp({
+    config: { ...config, identifiableRetentionDays: 14, conversationRetentionDays: 180 },
+    tokenService,
+    iceConfigService,
+    logger,
+    tracking: { configured: true },
+  });
+  const response = await request(privacyApp).get('/api/v1/privacy/config').expect(200);
+  assert.equal(response.body.data.identifiableRetentionDays, 14);
+  assert.equal(response.body.data.conversationRetentionDays, 180);
+});
+
 test('CORS rejects unconfigured origins and unknown routes return JSON 404s', async () => {
   await request(app)
     .get('/api/health')

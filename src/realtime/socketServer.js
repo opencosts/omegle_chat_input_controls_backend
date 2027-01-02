@@ -44,6 +44,7 @@ const EVENT_LIMITS = {
   'match:start': { limit: 5, windowMs: 10_000 },
   'match:next': { limit: 5, windowMs: 10_000 },
   'match:cancel': { limit: 10, windowMs: 10_000 },
+  'session:heartbeat': { limit: 1, windowMs: 10_000 },
   'chat:send': { limit: 30, windowMs: 10_000 },
   'chat:typing': { limit: 20, windowMs: 10_000 },
   'media:state': { limit: 20, windowMs: 10_000 },
@@ -61,6 +62,8 @@ function createSocketServer(httpServer, {
   matchmaking,
   tokenService,
   tracking,
+  adminAuth,
+  adminData,
   logger,
 }) {
   const io = new Server(httpServer, {
@@ -76,11 +79,25 @@ function createSocketServer(httpServer, {
   });
   const matcher = matchmaking || createMatchmakingService();
   const activeGuests = new Map();
+  const heartbeatSockets = new Map();
   const eventCounts = new Map();
   const conversationStartPromises = new Map();
+  let lastPublishedOnlineCount = -1;
 
   function publishOnlineCount() {
-    const event = { online: activeGuests.size };
+    const now = Date.now();
+    const activeUserIds = new Set();
+    for (const [socketId, heartbeat] of heartbeatSockets) {
+      if (now - heartbeat.lastHeartbeatAt > 60_000) {
+        heartbeatSockets.delete(socketId);
+      } else {
+        activeUserIds.add(heartbeat.guestId);
+      }
+    }
+    const online = activeUserIds.size;
+    if (online === lastPublishedOnlineCount) return;
+    lastPublishedOnlineCount = online;
+    const event = { online };
     io.emit('presence:count', event);
   }
 
@@ -100,6 +117,7 @@ function createSocketServer(httpServer, {
 
   io.on('connection', (socket) => {
     const guestId = socket.data.guestId;
+    socket.data.connectedAt = new Date();
     socket.join(`guest:${guestId}`);
     activeGuests.set(guestId, (activeGuests.get(guestId) || 0) + 1);
     publishOnlineCount();
@@ -110,6 +128,17 @@ function createSocketServer(httpServer, {
       })
       : Promise.resolve();
     socket.data.trackingConnectionPromise = connectionTracking;
+
+    onEvent('session:heartbeat', async () => {
+      await socket.data.trackingConnectionPromise;
+      if (!socket.connected) return;
+      heartbeatSockets.set(socket.id, {
+        guestId,
+        lastHeartbeatAt: Date.now(),
+      });
+      await tracking?.recordHeartbeat?.(socket);
+      publishOnlineCount();
+    });
 
     function trackConversationStart(match, type) {
       if (!tracking) return;
@@ -137,7 +166,7 @@ function createSocketServer(httpServer, {
       const rule = EVENT_LIMITS[eventName];
       if (!rule) return true;
 
-      const key = `${guestId}:${eventName}`;
+      const key = `${eventName === 'session:heartbeat' ? socket.id : guestId}:${eventName}`;
       const now = Date.now();
       const current = eventCounts.get(key);
       if (!current || now - current.startedAt >= rule.windowMs) {
@@ -309,17 +338,20 @@ function createSocketServer(httpServer, {
     }
 
     socket.on('disconnect', () => {
+      heartbeatSockets.delete(socket.id);
+      socket.data.lastHeartbeatAt = null;
       const socketCount = (activeGuests.get(guestId) || 1) - 1;
       if (socketCount > 0) {
         activeGuests.set(guestId, socketCount);
       } else {
         activeGuests.delete(guestId);
-        for (const key of eventCounts.keys()) {
-          if (key.startsWith(`${guestId}:`)) eventCounts.delete(key);
-        }
         const match = matcher.cancel(guestId);
         trackConversationEnd(match.roomId, 'peer-disconnected');
         notifyPeerDisconnected(match.peerId, match.roomId, 'peer-left');
+      }
+      for (const key of eventCounts.keys()) {
+        if (key.startsWith(`${socket.id}:`)) eventCounts.delete(key);
+        if (socketCount <= 0 && key.startsWith(`${guestId}:`)) eventCounts.delete(key);
       }
       const disconnectTracking = Promise.resolve(socket.data.trackingConnectionPromise)
         .then(() => tracking?.recordDisconnected(socket, 'socket-disconnected'));
@@ -336,6 +368,80 @@ function createSocketServer(httpServer, {
       publishOnlineCount();
     });
   });
+
+  if (adminAuth && adminData) {
+    const adminNamespace = io.of('/admin');
+    const adminSocketAttempts = new Map();
+    adminNamespace.use((socket, next) => {
+      const admin = adminAuth.verifySocketToken(socket.handshake.auth?.token);
+      if (!admin) {
+        next(new Error('An administrator session is required.'));
+        return;
+      }
+      const now = Date.now();
+      const current = adminSocketAttempts.get(admin.subject);
+      if (current && now - current.startedAt < 60_000 && current.count >= 30) {
+        next(new Error('Too many administrator dashboard connections.'));
+        return;
+      }
+      adminSocketAttempts.set(admin.subject, current && now - current.startedAt < 60_000
+        ? { ...current, count: current.count + 1 }
+        : { startedAt: now, count: 1 });
+      socket.data.admin = admin;
+      next();
+    });
+
+    let statsInterval;
+    async function publishAdminStats() {
+      if (!adminNamespace.sockets.size) return;
+      try {
+        adminNamespace.emit('dashboard:stats', await adminData.getRealtimeDashboard());
+      } catch (error) {
+        logger.error({ err: error, eventName: 'dashboard:stats' }, 'Admin dashboard update failed');
+        adminNamespace.emit('dashboard:stats:error', {
+          message: 'Live dashboard statistics could not be loaded.',
+        });
+      }
+      try {
+        adminNamespace.emit('dashboard:active-users', {
+          items: await adminData.getActiveUsers(),
+          updatedAt: new Date().toISOString(),
+        });
+      } catch (error) {
+        logger.error({ err: error, eventName: 'dashboard:active-users' }, 'Admin active user update failed');
+        adminNamespace.emit('dashboard:active-users:error', {
+          message: 'The active user list could not be loaded.',
+        });
+      }
+    }
+
+    adminNamespace.on('connection', (socket) => {
+      const tokenExpiresIn = socket.data.admin.expiresAt - Date.now();
+      const tokenExpiryTimer = Number.isFinite(tokenExpiresIn) && tokenExpiresIn > 0
+        ? setTimeout(() => socket.disconnect(true), tokenExpiresIn)
+        : null;
+      tokenExpiryTimer?.unref?.();
+      adminAuth.recordAudit(socket.data.admin.subject, 'admin:dashboard:stream:connected')
+        .catch((error) => logger.error({ err: error, adminId: socket.data.admin.subject }, 'Admin dashboard audit failed'));
+      socket.on('disconnect', () => {
+        if (tokenExpiryTimer) clearTimeout(tokenExpiryTimer);
+        adminAuth.recordAudit(socket.data.admin.subject, 'admin:dashboard:stream:disconnected')
+          .catch((error) => logger.error({ err: error, adminId: socket.data.admin.subject }, 'Admin dashboard audit failed'));
+        if (!adminNamespace.sockets.size && statsInterval) {
+          clearInterval(statsInterval);
+          statsInterval = null;
+        }
+      });
+      publishAdminStats();
+      if (!statsInterval) {
+        statsInterval = setInterval(publishAdminStats, 10_000);
+        statsInterval.unref?.();
+      }
+    });
+  }
+
+  const presenceInterval = setInterval(publishOnlineCount, 15_000);
+  presenceInterval.unref?.();
 
   return io;
 }

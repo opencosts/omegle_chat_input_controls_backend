@@ -54,6 +54,10 @@ test('matched guests exchange messages and WebRTC signals only through their mat
     const first = await connectClient(firstSession.token);
     const second = await connectClient(secondSession.token);
 
+    const presenceUpdate = waitFor(first, 'presence:count');
+    first.emit('session:heartbeat');
+    assert.equal((await presenceUpdate).online, 1);
+
     const waiting = waitFor(first, 'match:waiting');
     first.emit('match:start');
     await waiting;
@@ -243,4 +247,66 @@ test('video and text matchmaking queues stay isolated', () => {
   assert.equal(matchmaking.start('video-one', 'text').status, 'mode-conflict');
   assert.equal(matchmaking.getMatch('video-one').peerId, 'video-two');
   assert.equal(matchmaking.getMatch('text-one').peerId, 'text-two');
+});
+
+test('admin dashboard Socket.IO namespace requires a short-lived admin token', async () => {
+  const httpServer = http.createServer();
+  const ioServer = createSocketServer(httpServer, {
+    config,
+    matchmaking: createMatchmakingService(),
+    tokenService: createGuestTokenService(config),
+    adminAuth: {
+      verifySocketToken: (token) => token === 'signed-admin-token'
+        ? { subject: 'admin-one', expiresAt: Date.now() + 60_000 }
+        : null,
+      async recordAudit() {},
+    },
+    adminData: {
+      async getRealtimeDashboard() {
+        return {
+          currentlyActiveUsers: 1,
+          totalOnlineStrangers: 1,
+          totalConnectionsToday: 2,
+          totalConnections: 3,
+          activeVideoChats: 1,
+          totalUniqueVisitors: 4,
+          newVisitorsToday: 1,
+          returningVisitors: 2,
+        };
+      },
+      async getActiveUsers() {
+        return [{ userId: 'guest-active', connectionStatus: 'active' }];
+      },
+    },
+    logger,
+  });
+  const clients = [];
+
+  await new Promise((resolve) => httpServer.listen(0, resolve));
+  const address = httpServer.address();
+  const invalid = createClient(`http://127.0.0.1:${address.port}/admin`, {
+    auth: { token: 'invalid' },
+    transports: ['websocket'],
+    reconnection: false,
+  });
+  clients.push(invalid);
+
+  try {
+    assert.match((await waitFor(invalid, 'connect_error')).message, /administrator session/i);
+    const admin = createClient(`http://127.0.0.1:${address.port}/admin`, {
+      auth: { token: 'signed-admin-token' },
+      transports: ['websocket'],
+      reconnection: false,
+    });
+    clients.push(admin);
+    const statsPromise = waitFor(admin, 'dashboard:stats');
+    const activeUsersPromise = waitFor(admin, 'dashboard:active-users');
+    const [stats, activeUsers] = await Promise.all([statsPromise, activeUsersPromise]);
+    assert.equal(stats.activeVideoChats, 1);
+    assert.equal(stats.totalConnections, 3);
+    assert.equal(activeUsers.items[0].userId, 'guest-active');
+  } finally {
+    clients.forEach((client) => client.disconnect());
+    await new Promise((resolve) => ioServer.close(resolve));
+  }
 });

@@ -45,6 +45,44 @@ IP geolocation uses a local MaxMind
 GeoLite2-City database configured with `GEOIP_DB_PATH`; IPs are not sent to an
 external geolocation provider.
 
+### Stranger analytics and privacy
+
+The existing `users`, `user_sessions`, `strangers`, `activity_logs`, and
+`user_locations` collections/tables power the admin stranger directory,
+connection history, and IP map. Session rows are the IP-history record; IPs are
+AES-GCM encrypted at rest with a keyed hash for exact-IP lookup. Connection
+edges refer to stranger IDs and do not duplicate IP ciphertext. MongoDB indexes
+for visitor IDs, IP hashes, heartbeat/activity timestamps, session history,
+connection participants, and retention are created during database startup.
+The MySQL provider continues using its existing `chat_*` JSON tables and
+document/retention indexes; no separate schema migration is required.
+
+Persistent profile, IP, and relationship tracking is recorded only after the
+guest opts in through Privacy Controls; revoking consent deletes the linked
+identifiable records. Identifiable data defaults to 30 days and conversation
+metadata to 90 days. Set `IDENTIFIABLE_RETENTION_DAYS` and
+`CONVERSATION_RETENTION_DAYS` (1–3650 days) to change these periods. Messages,
+audio, video, device fingerprints, and browser geolocation are not collected.
+
+The chat client sends an authenticated Socket.IO heartbeat every 20 seconds.
+Live presence expires after 60 seconds without a heartbeat and is maintained
+in memory for all valid guest sessions; heartbeat and profile data are persisted
+only for opted-in guests. The `/admin` Socket.IO namespace requires a
+two-minute admin-only token issued by `GET /api/v1/admin/dashboard/socket-token`;
+`GET /api/v1/admin/dashboard/live` supplies initial live counts, and the Socket.IO
+namespace pushes refreshed totals to authenticated admins every 10 seconds. Admin
+HTTP reads and dashboard stream lifecycle events are audited.
+
+The admin **Strangers list** is available at `/admin/strangers`. Its filters
+cover ID/IP search, approximate country/city, activity status, date range,
+minimum conversation count, sorting, and pagination. Selecting a stranger
+shows both directions of their retained connection history. Clicking an IP
+opens the IP-filtered approximate map, with city/region/country and network
+provider where available. The IP is kept out of the page URL and sent to the
+admin API in the body of `POST /api/v1/admin/locations/lookup`. Map location is
+never an exact home or physical address. GeoIP fields require the local database
+configured by `GEOIP_DB_PATH`.
+
 ## Open on a phone
 
 1. Connect the phone and development computer to the same Wi-Fi network.

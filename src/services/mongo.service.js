@@ -19,6 +19,7 @@ function createMongoService(config) {
             database.collection('users').createIndexes([
               { key: { userId: 1 }, unique: true, name: 'users_user_id' },
               { key: { lastSeenAt: -1 }, name: 'users_last_seen' },
+              { key: { lastHeartbeatAt: -1 }, name: 'users_last_heartbeat' },
               { key: { 'ipLocation.city': 1, 'ipLocation.country': 1 }, name: 'users_location' },
               { key: { ipHash: 1 }, name: 'users_ip_hash' },
               { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: 'users_retention' },
@@ -26,6 +27,7 @@ function createMongoService(config) {
             database.collection('user_sessions').createIndexes([
               { key: { sessionId: 1 }, unique: true, name: 'sessions_session_id' },
               { key: { userId: 1, connectedAt: -1 }, name: 'sessions_user_date' },
+              { key: { 'encryptedIp.hash': 1, connectedAt: -1 }, name: 'sessions_ip_date' },
               { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: 'sessions_retention' },
             ]),
             database.collection('conversations').createIndexes([
@@ -63,11 +65,15 @@ function createMongoService(config) {
               { key: { connectionId: 1 }, unique: true, name: 'strangers_connection_id' },
               { key: { userAId: 1, connectedAt: -1 }, name: 'strangers_user_a_date' },
               { key: { userBId: 1, connectedAt: -1 }, name: 'strangers_user_b_date' },
+              { key: { connectedAt: -1 }, name: 'strangers_connection_date' },
               { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: 'strangers_retention' },
             ]),
           ]);
 
-          await recoverPersistentData(database);
+          await recoverPersistentData(database, new Date(), {
+            identifiableRetentionDays: config.identifiableRetentionDays,
+            conversationRetentionDays: config.conversationRetentionDays,
+          });
           return database;
         })
         .catch((error) => {

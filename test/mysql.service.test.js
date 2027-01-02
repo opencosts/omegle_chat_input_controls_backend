@@ -96,6 +96,14 @@ test('MySQL adapter supports Mongo-style upserts, projections, pipeline updates,
   assert.equal(updated.isOnline, false);
   assert.ok(updated.lastSeenAt instanceof Date);
 
+  await users.updateOne({ userId: 'guest-one' }, {
+    $set: { lastHeartbeatAt: now },
+  });
+  const heartbeatingUser = await users.findOne({
+    lastHeartbeatAt: { $gte: now },
+  });
+  assert.ok(heartbeatingUser.lastHeartbeatAt instanceof Date);
+
   const grouped = await users.aggregate([
     { $match: { activeConnections: 0 } },
     { $group: { _id: '$browser', users: { $sum: 1 } } },

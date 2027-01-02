@@ -22,6 +22,7 @@ const DATE_FIELDS = new Set([
   'firstSeenAt',
   'grantedAt',
   'joinedAt',
+  'lastHeartbeatAt',
   'lastLoginAt',
   'lastSeenAt',
   'revokedAt',
@@ -831,7 +832,10 @@ function createMysqlService(config, logger) {
         }
         await cleanupExpiredDocuments();
         const database = createMySqlDatabase(pool);
-        await recoverPersistentData(database);
+        await recoverPersistentData(database, new Date(), {
+          identifiableRetentionDays: config.identifiableRetentionDays,
+          conversationRetentionDays: config.conversationRetentionDays,
+        });
         cleanupTimer = setInterval(() => {
           cleanupExpiredDocuments().catch((error) => {
             if (logger?.error) logger.error({ err: error }, 'MySQL document retention cleanup failed');
