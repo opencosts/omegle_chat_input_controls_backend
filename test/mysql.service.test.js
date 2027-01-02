@@ -1,6 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createMySqlDatabase, compileFilter, matchesFilter } = require('../src/services/mysql.service');
+const {
+  createMySqlDatabase,
+  ensureSecurityIpHistorySchema,
+  compileFilter,
+  matchesFilter,
+} = require('../src/services/mysql.service');
 
 class MemoryMySqlPool {
   constructor() {
@@ -168,6 +173,53 @@ test('MySQL filter translation and JavaScript matching cover date, nested, and c
     ipLocation: { country: 'US' },
     userId: 'guest-one',
   }, filter), false);
+});
+
+test('MySQL startup migrates existing security IP tables before indexed lookups', async () => {
+  const columns = new Set(['document_id', 'document_json', 'expires_at']);
+  const indexes = new Set(['PRIMARY', 'expires_at_idx']);
+  const statements = [];
+  const pool = {
+    async execute(sql) {
+      statements.push(sql);
+      if (sql.includes('INFORMATION_SCHEMA.COLUMNS')) {
+        return [[...columns].map((COLUMN_NAME) => ({ COLUMN_NAME }))];
+      }
+      if (sql.includes('INFORMATION_SCHEMA.STATISTICS')) {
+        return [[...indexes].map((INDEX_NAME) => ({ INDEX_NAME }))];
+      }
+      const column = sql.match(/ADD COLUMN `([^`]+)`/);
+      if (column) {
+        columns.add(column[1]);
+        return [{ affectedRows: 0 }];
+      }
+      const index = sql.match(/ADD INDEX `([^`]+)`/);
+      if (index) {
+        indexes.add(index[1]);
+        return [{ affectedRows: 0 }];
+      }
+      if (sql.startsWith('UPDATE `chat_security_ip_history`')) {
+        return [{ affectedRows: 0 }];
+      }
+      throw new Error(`Unexpected migration query: ${sql}`);
+    },
+  };
+
+  await ensureSecurityIpHistorySchema(pool);
+  assert.deepEqual(
+    [...columns].filter((column) => ['user_id', 'session_id', 'ip_hash', 'connected_at', 'last_seen_at'].includes(column)).sort(),
+    ['connected_at', 'ip_hash', 'last_seen_at', 'session_id', 'user_id'],
+  );
+  assert.ok(indexes.has('security_ip_user_date_idx'));
+  assert.ok(indexes.has('security_ip_hash_date_idx'));
+  assert.ok(statements.some((sql) => sql.includes("JSON_EXTRACT(document_json, '$.encryptedIp.hash')")));
+
+  const migrationCount = statements.filter((sql) => sql.startsWith('ALTER TABLE') || sql.startsWith('UPDATE')).length;
+  await ensureSecurityIpHistorySchema(pool);
+  assert.equal(
+    statements.filter((sql) => sql.startsWith('ALTER TABLE') || sql.startsWith('UPDATE')).length,
+    migrationCount,
+  );
 });
 
 test('MySQL adapter stores admin accounts and stranger records in separate collections', async () => {

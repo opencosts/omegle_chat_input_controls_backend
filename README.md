@@ -59,8 +59,9 @@ connection/last-seen timestamps, approximate GeoIP metadata, and expiry. IPs
 use AES-GCM encryption at rest and a keyed hash for exact lookup. MongoDB and
 MySQL create session, visitor/date, IP-hash/date, and retention indexes during
 startup. Optional profile/session tables remain controlled by Privacy Controls.
-The MySQL provider continues using its existing `chat_*` JSON tables and
-document/retention indexes; no separate schema migration is required.
+The MySQL provider adds and backfills missing columns and indexes in an
+existing `chat_security_ip_history` table at startup. No manual migration is
+required.
 
 Security IP history is stored separately from optional analytics for
 security, abuse prevention, and session management. Each encrypted IP record

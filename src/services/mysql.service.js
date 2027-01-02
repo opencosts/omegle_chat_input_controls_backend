@@ -871,6 +871,61 @@ function createMySqlDatabase(pool) {
   };
 }
 
+async function ensureSecurityIpHistorySchema(pool) {
+  const table = tableName('security_ip_history');
+  const [columnRows] = await pool.execute(
+    'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+    [table],
+  );
+  const columns = new Set(columnRows.map((row) => row.COLUMN_NAME || row.column_name));
+  const requiredColumns = [
+    ['user_id', 'VARCHAR(191) NULL'],
+    ['session_id', 'VARCHAR(191) NULL'],
+    ['ip_hash', 'CHAR(64) NULL'],
+    ['connected_at', 'DATETIME(3) NULL'],
+    ['last_seen_at', 'DATETIME(3) NULL'],
+  ];
+  const missingColumns = requiredColumns.filter(([name]) => !columns.has(name));
+  for (const [name, definition] of missingColumns) {
+    try {
+      await pool.execute(`ALTER TABLE \`${table}\` ADD COLUMN \`${name}\` ${definition}`);
+    } catch (error) {
+      if (error.code !== 'ER_DUP_FIELDNAME') throw error;
+    }
+  }
+
+  const [indexRows] = await pool.execute(
+    'SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+    [table],
+  );
+  const indexes = new Set(indexRows.map((row) => row.INDEX_NAME || row.index_name));
+  const requiredIndexes = [
+    ['security_ip_user_date_idx', 'user_id, connected_at'],
+    ['security_ip_hash_date_idx', 'ip_hash, last_seen_at'],
+  ];
+  for (const [name, fields] of requiredIndexes) {
+    if (indexes.has(name)) continue;
+    try {
+      await pool.execute(`ALTER TABLE \`${table}\` ADD INDEX \`${name}\` (${fields})`);
+    } catch (error) {
+      if (error.code !== 'ER_DUP_KEYNAME') throw error;
+    }
+  }
+
+  if (missingColumns.length) {
+    await pool.execute(
+      `UPDATE \`${table}\` SET
+        user_id = COALESCE(user_id, NULLIF(JSON_UNQUOTE(JSON_EXTRACT(document_json, '$.userId')), 'null')),
+        session_id = COALESCE(session_id, NULLIF(JSON_UNQUOTE(JSON_EXTRACT(document_json, '$.sessionId')), 'null')),
+        ip_hash = COALESCE(ip_hash, NULLIF(JSON_UNQUOTE(JSON_EXTRACT(document_json, '$.encryptedIp.hash')), 'null')),
+        connected_at = COALESCE(connected_at, CAST(REPLACE(REPLACE(JSON_UNQUOTE(JSON_EXTRACT(document_json, '$.connectedAt')), 'T', ' '), 'Z', '') AS DATETIME(3))),
+        last_seen_at = COALESCE(last_seen_at, CAST(REPLACE(REPLACE(JSON_UNQUOTE(JSON_EXTRACT(document_json, '$.lastSeenAt')), 'T', ' '), 'Z', '') AS DATETIME(3)))
+      WHERE user_id IS NULL OR session_id IS NULL OR ip_hash IS NULL
+        OR connected_at IS NULL OR last_seen_at IS NULL`,
+    );
+  }
+}
+
 function createMysqlService(config, logger) {
   let pool;
   let databasePromise;
@@ -909,6 +964,7 @@ function createMysqlService(config, logger) {
             ) ENGINE=InnoDB`,
           );
         }
+        await ensureSecurityIpHistorySchema(pool);
         await cleanupExpiredDocuments();
         const database = createMySqlDatabase(pool);
         await recoverPersistentData(database, new Date(), {
@@ -954,6 +1010,7 @@ function createMysqlService(config, logger) {
 module.exports = {
   createMysqlService,
   createMySqlDatabase,
+  ensureSecurityIpHistorySchema,
   compileFilter,
   matchesFilter,
 };
