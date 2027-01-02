@@ -4,9 +4,25 @@ const CONVERSATION_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 async function recoverPersistentData(database, recoveredAt = new Date(), {
   identifiableRetentionDays = 30,
   conversationRetentionDays = 90,
+  securityIpRetentionDays = 90,
 } = {}) {
   const identifiableRetentionMs = identifiableRetentionDays * 24 * 60 * 60 * 1000;
   const conversationRetentionMs = conversationRetentionDays * 24 * 60 * 60 * 1000;
+  const securityIpRetentionMs = securityIpRetentionDays * 24 * 60 * 60 * 1000;
+  const securityIpRecords = await database.collection('security_ip_history')
+    .find({ disconnectedAt: { $exists: false } }).toArray();
+  await Promise.all(securityIpRecords.map((record) => {
+    const lastSeenAt = record.lastSeenAt || record.connectedAt || recoveredAt;
+    return database.collection('security_ip_history').updateOne(
+      { sessionId: record.sessionId, disconnectedAt: { $exists: false } },
+      {
+        $set: {
+          disconnectedAt: recoveredAt,
+          expiresAt: new Date(lastSeenAt.getTime() + securityIpRetentionMs),
+        },
+      },
+    );
+  }));
   const sessions = await database.collection('user_sessions')
     .find({ disconnectedAt: { $exists: false } }).toArray();
   const onlineDurationByUser = new Map();

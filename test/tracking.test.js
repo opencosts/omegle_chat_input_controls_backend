@@ -147,11 +147,16 @@ function createMemoryDatabase() {
   };
 }
 
-test('opted-in tracking encrypts IPs and stores idempotent conversation metadata only', async () => {
+test('security IP history is separate from optional analytics and conversation metadata is idempotent', async () => {
   const database = createMemoryDatabase();
   const encryptionKey = Buffer.alloc(32, 9);
   const privateData = createPrivateDataService(encryptionKey);
-  const config = { trackingConfigured: true, ipEncryptionKey: encryptionKey };
+  const config = {
+    nodeEnv: 'test',
+    trackingConfigured: true,
+    securityIpRetentionDays: 90,
+    ipEncryptionKey: encryptionKey,
+  };
   const tracking = createTrackingService({
     config,
     database: { getDatabase: async () => database },
@@ -171,10 +176,11 @@ test('opted-in tracking encrypts IPs and stores idempotent conversation metadata
     id: 'socket-one',
     data: { guestId: 'guest-one' },
     handshake: {
-      address: '203.0.113.7',
+      address: '8.8.8.8',
       headers: { 'user-agent': 'Mozilla/5.0 Chrome/124.0 Windows NT 10.0' },
     },
   };
+  assert.equal(await tracking.recordSecurityIp(socket), true);
   tracking.registerSocket(socket);
   assert.equal(await tracking.recordConnected(socket), false);
   assert.equal(await database.collection('users').findOne({ userId: 'guest-one' }), null);
@@ -182,12 +188,17 @@ test('opted-in tracking encrypts IPs and stores idempotent conversation metadata
 
   const storedUser = await database.collection('users').findOne({ userId: 'guest-one' });
   assert.equal(storedUser.ipAddress, undefined);
-  assert.notEqual(storedUser.encryptedIp.value, '203.0.113.7');
-  assert.equal(privateData.decryptIp(storedUser.encryptedIp), '203.0.113.7');
+  assert.equal(storedUser.encryptedIp, undefined);
+  assert.equal(storedUser.ipHash, undefined);
   assert.equal(storedUser.browser, 'Chrome');
   assert.equal(storedUser.browserVersion, '124.0');
   assert.equal(storedUser.deviceType, 'desktop');
   assert.equal(storedUser.ipVersion, 4);
+  const securitySession = await database.collection('security_ip_history')
+    .findOne({ sessionId: socket.id });
+  assert.equal(privateData.decryptIp(securitySession.encryptedIp), '8.8.8.8');
+  const optionalSession = await database.collection('user_sessions').findOne({ sessionId: socket.id });
+  assert.equal(optionalSession.encryptedIp, undefined);
   assert.deepEqual(await tracking.getConsent('guest-one'), { trackingAvailable: true, granted: true });
   const ipLocations = await database.collection('user_locations').find({ userId: 'guest-one' }).toArray();
   assert.equal(ipLocations.length, 1);
@@ -209,6 +220,7 @@ test('opted-in tracking encrypts IPs and stores idempotent conversation metadata
     .find({ conversationId: 'room-one' }).toArray();
   assert.equal(participantRecords.length, 1);
   assert.equal(participantRecords[0].userId, 'guest-one');
+  assert.equal(participantRecords[0].encryptedIp, undefined);
   assert.equal(conversation.participantCount, 1);
   assert.equal(conversation.participants, undefined);
   assert.equal(conversation.userId, undefined);
@@ -235,6 +247,10 @@ test('opted-in tracking encrypts IPs and stores idempotent conversation metadata
   assert.equal(updatedUser.totalSessions, 1);
 
   await tracking.updateConsent('guest-one', false);
+  assert.notEqual(
+    await database.collection('security_ip_history').findOne({ sessionId: socket.id }),
+    null,
+  );
   assert.equal(await database.collection('users').findOne({ userId: 'guest-one' }), null);
   assert.equal(await database.collection('user_sessions').findOne({ userId: 'guest-one' }), null);
   assert.equal(await database.collection('activity_logs').findOne({ userId: 'guest-one' }), null);
@@ -306,8 +322,81 @@ test('IP values are authenticated ciphertext and normalized only when valid', ()
   assert.equal(service.decryptIp(encrypted), '2001:db8::1');
   assert.equal(service.normalizeIp('::ffff:192.0.2.1'), '192.0.2.1');
   assert.equal(service.normalizeIp('not-an-ip'), '');
+  assert.equal(service.isPublicIp('8.8.8.8'), true);
+  assert.equal(service.isPublicIp('2001:4860:4860::8888'), true);
+  assert.equal(service.isPublicIp('127.0.0.1'), false);
+  assert.equal(service.isPublicIp('192.168.1.2'), false);
+  assert.equal(service.isPublicIp('192.88.99.1'), false);
+  assert.equal(service.isPublicIp('2001:db8::1'), false);
+  assert.equal(service.isPublicIp('2001:2::1'), false);
+  assert.equal(service.isPublicIp('2001:20::1'), false);
   const modified = { ...encrypted, value: Buffer.alloc(24).toString('base64') };
   assert.throws(() => service.decryptIp(modified));
+});
+
+test('security IP history is encrypted, consent-independent, session-specific, and expires within 90 days', async () => {
+  const database = createMemoryDatabase();
+  const privateData = createPrivateDataService(Buffer.alloc(32, 7));
+  const tracking = createTrackingService({
+    config: { nodeEnv: 'test', trackingConfigured: true, securityIpRetentionDays: 90 },
+    database: { getDatabase: async () => database },
+    privateData,
+    geoIp: { lookup: async () => ({ city: 'Approximate City', country: 'Example' }) },
+    logger: { error() {} },
+  });
+  const socket = {
+    id: 'socket-security-1',
+    data: { guestId: 'guest-security-1' },
+    handshake: {
+      address: '8.8.8.8',
+      headers: { 'x-forwarded-for': '1.1.1.1' },
+    },
+  };
+
+  assert.equal(await tracking.recordSecurityIp(socket), true);
+  const history = database.collection('security_ip_history').documents[0];
+  assert.equal(history.userId, socket.data.guestId);
+  assert.equal(history.sessionId, socket.id);
+  assert.equal(history.ipVersion, 4);
+  assert.equal(privateData.decryptIp(history.encryptedIp), '8.8.8.8');
+  assert.equal(JSON.stringify(history).includes('"8.8.8.8"'), false);
+  assert.equal(history.expiresAt.getTime() - history.connectedAt.getTime(), 90 * 24 * 60 * 60 * 1000);
+
+  const lastSeenAt = new Date(socket.data.securityIpLastSeenAt.getTime() + 61_000);
+  await tracking.recordSecurityHeartbeat(socket, lastSeenAt);
+  socket.data.connectedAt = new Date(lastSeenAt.getTime() - 5_000);
+  socket.data.lastHeartbeatAt = lastSeenAt;
+  tracking.registerSocket(socket);
+  const activeUser = (await tracking.getActiveUsers()).find((user) => user.userId === socket.data.guestId);
+  assert.equal(activeUser.ipAddress, '8.8.8.8');
+  assert.equal(activeUser.ipVersion, 4);
+  await tracking.recordSecurityDisconnected(socket, new Date(lastSeenAt.getTime() + 1_000));
+  assert.equal(history.lastSeenAt.getTime(), lastSeenAt.getTime() + 1_000);
+  assert.equal(history.disconnectedAt.getTime(), lastSeenAt.getTime() + 1_000);
+  tracking.unregisterSocket(socket);
+
+  const untrustedForwardedAddress = {
+    id: 'socket-private-peer',
+    data: { guestId: 'guest-private-peer' },
+    handshake: {
+      address: '192.168.1.20',
+      headers: { 'x-forwarded-for': '8.8.8.8' },
+    },
+  };
+  assert.equal(await tracking.recordSecurityIp(untrustedForwardedAddress), false);
+  assert.equal(database.collection('security_ip_history').documents.length, 1);
+  const productionTracking = createTrackingService({
+    config: { nodeEnv: 'production', securityIpRetentionDays: 90 },
+    database: { getDatabase: async () => database },
+    privateData,
+    geoIp: { lookup: async () => null },
+    logger: { error() {} },
+  });
+  await assert.rejects(productionTracking.recordSecurityIp(untrustedForwardedAddress),
+    /direct peer address is not globally routable/);
+  assert.equal(database.collection('security_ip_history').documents.length, 1);
+  await tracking.updateConsent(socket.data.guestId, false);
+  assert.equal(database.collection('security_ip_history').documents.length, 1);
 });
 
 test('stranger connection records require both users to opt in and are removed when consent is revoked', async () => {
@@ -315,16 +404,22 @@ test('stranger connection records require both users to opt in and are removed w
   const encryptionKey = Buffer.alloc(32, 5);
   const privateData = createPrivateDataService(encryptionKey);
   const tracking = createTrackingService({
-    config: { trackingConfigured: true, ipEncryptionKey: encryptionKey },
+    config: {
+      nodeEnv: 'test',
+      trackingConfigured: true,
+      securityIpRetentionDays: 90,
+      ipEncryptionKey: encryptionKey,
+    },
     database: { getDatabase: async () => database },
     privateData,
     geoIp: { lookup: async () => ({ city: 'Example City', country: 'Example Country' }) },
     logger: { error() {} },
   });
   const sockets = [
-    { id: 'socket-a', data: { guestId: 'guest-a' }, handshake: { address: '203.0.113.1', headers: {} } },
-    { id: 'socket-b', data: { guestId: 'guest-b' }, handshake: { address: '203.0.113.2', headers: {} } },
+    { id: 'socket-a', data: { guestId: 'guest-a' }, handshake: { address: '8.8.8.8', headers: {} } },
+    { id: 'socket-b', data: { guestId: 'guest-b' }, handshake: { address: '8.8.4.4', headers: {} } },
   ];
+  await Promise.all(sockets.map((socket) => tracking.recordSecurityIp(socket)));
   await Promise.all(sockets.map((socket) => tracking.updateConsent(socket.data.guestId, true)));
   sockets.forEach((socket) => tracking.registerSocket(socket));
   await Promise.all(sockets.map((socket) => tracking.recordConnected(socket)));
@@ -339,7 +434,10 @@ test('stranger connection records require both users to opt in and are removed w
   assert.equal(connection.userAId, 'guest-a');
   assert.equal(connection.userBId, 'guest-b');
   assert.equal(connection.userAIp, undefined);
-  assert.equal(privateData.decryptIp(guestA.encryptedIp), '203.0.113.1');
+  assert.equal(guestA.encryptedIp, undefined);
+  const securityHistoryA = await database.collection('security_ip_history')
+    .findOne({ sessionId: 'socket-a' });
+  assert.equal(privateData.decryptIp(securityHistoryA.encryptedIp), '8.8.8.8');
   assert.equal(guestA.ipLocation.city, 'Example City');
 
   await tracking.recordConversationEnded('room-consented', 'peer-disconnected');
@@ -366,7 +464,7 @@ test('multiple tabs keep presence online until the final consented socket discon
   const sockets = ['tab-one', 'tab-two'].map((id) => ({
     id,
     data: { guestId: 'guest-tabs' },
-    handshake: { address: '203.0.113.8', headers: { 'user-agent': 'Firefox/124 Windows' } },
+    handshake: { address: '1.1.1.1', headers: { 'user-agent': 'Firefox/124 Windows' } },
   }));
   sockets.forEach((socket) => tracking.registerSocket(socket));
   await Promise.all(sockets.map((socket) => tracking.recordConnected(socket)));

@@ -5,6 +5,7 @@ const { recoverPersistentData } = require('./databaseRecovery.service');
 const COLLECTIONS = [
   'users',
   'user_sessions',
+  'security_ip_history',
   'conversations',
   'conversation_participants',
   'activity_logs',
@@ -97,6 +98,7 @@ function documentId(collectionName, document) {
     case 'users':
       return document.userId;
     case 'user_sessions':
+    case 'security_ip_history':
       return document.sessionId;
     case 'conversations':
       return document._id;
@@ -123,12 +125,23 @@ function documentId(collectionName, document) {
   }
 }
 
+function indexedSecurityIpValues(document) {
+  return [
+    document.userId || null,
+    document.sessionId || null,
+    document.encryptedIp?.hash || null,
+    document.connectedAt instanceof Date ? document.connectedAt : null,
+    document.lastSeenAt instanceof Date ? document.lastSeenAt : null,
+  ];
+}
+
 function identityFromFilter(collectionName, filter) {
   switch (collectionName) {
     case 'users':
     case 'tracking_consents':
       return typeof filter.userId === 'string' ? filter.userId : null;
     case 'user_sessions':
+    case 'security_ip_history':
       return typeof filter.sessionId === 'string' ? filter.sessionId : null;
     case 'conversations':
       return typeof filter._id === 'string' ? filter._id : null;
@@ -284,6 +297,44 @@ function compileFilter(filter = {}) {
     params.push(...condition.params);
   }
   return { sql: conditions.join(' AND '), params };
+}
+
+function compileSecurityIpFilter(filter = {}) {
+  const conditions = [];
+  const params = [];
+  for (const [field, column] of [
+    ['userId', 'user_id'],
+    ['sessionId', 'session_id'],
+    ['encryptedIp.hash', 'ip_hash'],
+  ]) {
+    const expected = filter[field];
+    if (typeof expected === 'string') {
+      conditions.push(`${column} = ?`);
+      params.push(expected);
+    } else if (Array.isArray(expected?.$in)) {
+      if (!expected.$in.length) {
+        conditions.push('FALSE');
+      } else {
+        conditions.push(`${column} IN (${expected.$in.map(() => '?').join(', ')})`);
+        params.push(...expected.$in);
+      }
+    }
+  }
+  const expiration = filter.expiresAt;
+  if (expiration && typeof expiration === 'object') {
+    for (const [operator, sqlOperator] of [
+      ['$gt', '>'],
+      ['$gte', '>='],
+      ['$lt', '<'],
+      ['$lte', '<='],
+    ]) {
+      if (expiration[operator] instanceof Date) {
+        conditions.push(`expires_at ${sqlOperator} ?`);
+        params.push(expiration[operator]);
+      }
+    }
+  }
+  return conditions.length ? { sql: conditions.join(' AND '), params } : null;
 }
 
 function getPath(document, path) {
@@ -568,7 +619,9 @@ function createMySqlDatabase(pool) {
           document: decodeDocument(row.document_json),
         })).filter((row) => matchesFilter(row.document, filter));
       }
-      const compiled = compileFilter(filter);
+      const compiled = collectionName === 'security_ip_history'
+        ? compileSecurityIpFilter(filter) || compileFilter(filter)
+        : compileFilter(filter);
       const where = compiled?.sql ? ` WHERE ${compiled.sql}` : '';
       const lock = forUpdate ? ' FOR UPDATE' : '';
       const [rows] = await connection.execute(
@@ -584,9 +637,32 @@ function createMySqlDatabase(pool) {
     async function saveDocument(connection, id, document) {
       const serialized = encodeDocument(document);
       const expiresAt = document.expiresAt instanceof Date ? document.expiresAt : null;
+      if (collectionName === 'security_ip_history') {
+        await connection.execute(
+          `UPDATE \`${table}\` SET document_json = ?, expires_at = ?, user_id = ?, session_id = ?, ip_hash = ?, connected_at = ?, last_seen_at = ? WHERE document_id = ?`,
+          [serialized, expiresAt, ...indexedSecurityIpValues(document), id],
+        );
+        return;
+      }
       await connection.execute(
         `UPDATE \`${table}\` SET document_json = ?, expires_at = ? WHERE document_id = ?`,
         [serialized, expiresAt, id],
+      );
+    }
+
+    async function insertDocument(connection, id, document) {
+      const serialized = encodeDocument(document);
+      const expiresAt = document.expiresAt instanceof Date ? document.expiresAt : null;
+      if (collectionName === 'security_ip_history') {
+        await connection.execute(
+          `INSERT INTO \`${table}\` (document_id, document_json, expires_at, user_id, session_id, ip_hash, connected_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [String(id), serialized, expiresAt, ...indexedSecurityIpValues(document)],
+        );
+        return;
+      }
+      await connection.execute(
+        `INSERT INTO \`${table}\` (document_id, document_json, expires_at) VALUES (?, ?, ?)`,
+        [String(id), serialized, expiresAt],
       );
     }
 
@@ -626,10 +702,7 @@ function createMySqlDatabase(pool) {
               `DELETE FROM \`${table}\` WHERE document_id = ?`,
               [current.id],
             );
-            await connection.execute(
-              `INSERT INTO \`${table}\` (document_id, document_json, expires_at) VALUES (?, ?, ?)`,
-              [nextId, encodeDocument(updated), updated.expiresAt instanceof Date ? updated.expiresAt : null],
-            );
+            await insertDocument(connection, nextId, updated);
           } else {
             await saveDocument(connection, current.id, updated);
           }
@@ -649,10 +722,7 @@ function createMySqlDatabase(pool) {
         inserted._id = inserted._id || randomUUID();
         const id = documentId(collectionName, inserted);
         if (!id) throw new Error(`Cannot identify an upserted ${collectionName} document.`);
-        await connection.execute(
-          `INSERT INTO \`${table}\` (document_id, document_json, expires_at) VALUES (?, ?, ?)`,
-          [String(id), encodeDocument(inserted), inserted.expiresAt instanceof Date ? inserted.expiresAt : null],
-        );
+        await insertDocument(connection, id, inserted);
         return returnDocument
           ? { value: null, modifiedCount: 0 }
           : { matchedCount: 0, modifiedCount: 0, upsertedCount: 1, upsertedId: id };
@@ -705,7 +775,9 @@ function createMySqlDatabase(pool) {
         return cursor;
       },
       async countDocuments(filter = {}) {
-        const compiled = compileFilter(filter);
+        const compiled = collectionName === 'security_ip_history'
+          ? compileSecurityIpFilter(filter) || compileFilter(filter)
+          : compileFilter(filter);
         if (!compiled) return (await selectRows(pool, filter)).length;
         const where = compiled.sql ? ` WHERE ${compiled.sql}` : '';
         const [rows] = await pool.execute(
@@ -719,10 +791,7 @@ function createMySqlDatabase(pool) {
         const id = documentId(collectionName, inserted);
         if (!id) throw new Error(`Cannot identify an inserted ${collectionName} document.`);
         try {
-          await pool.execute(
-            `INSERT INTO \`${table}\` (document_id, document_json, expires_at) VALUES (?, ?, ?)`,
-            [String(id), encodeDocument(inserted), inserted.expiresAt instanceof Date ? inserted.expiresAt : null],
-          );
+          await insertDocument(pool, id, inserted);
         } catch (error) {
           throw duplicateKeyError(error);
         }
@@ -821,12 +890,22 @@ function createMysqlService(config, logger) {
       pool = mysql.createPool(makePoolOptions(config.mysqlUrl));
       databasePromise = (async () => {
         for (const collection of COLLECTIONS) {
+          const securityIpColumns = collection === 'security_ip_history'
+            ? `,
+              user_id VARCHAR(191) NULL,
+              session_id VARCHAR(191) NULL,
+              ip_hash CHAR(64) NULL,
+              connected_at DATETIME(3) NULL,
+              last_seen_at DATETIME(3) NULL,
+              INDEX security_ip_user_date_idx (user_id, connected_at),
+              INDEX security_ip_hash_date_idx (ip_hash, last_seen_at)`
+            : '';
           await pool.execute(
             `CREATE TABLE IF NOT EXISTS \`${tableName(collection)}\` (
               document_id VARCHAR(191) NOT NULL PRIMARY KEY,
               document_json JSON NOT NULL,
               expires_at DATETIME(3) NULL,
-              INDEX expires_at_idx (expires_at)
+              INDEX expires_at_idx (expires_at)${securityIpColumns}
             ) ENGINE=InnoDB`,
           );
         }
@@ -835,6 +914,7 @@ function createMysqlService(config, logger) {
         await recoverPersistentData(database, new Date(), {
           identifiableRetentionDays: config.identifiableRetentionDays,
           conversationRetentionDays: config.conversationRetentionDays,
+          securityIpRetentionDays: config.securityIpRetentionDays,
         });
         cleanupTimer = setInterval(() => {
           cleanupExpiredDocuments().catch((error) => {

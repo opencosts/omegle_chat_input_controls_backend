@@ -5,6 +5,7 @@ const { createMySqlDatabase, compileFilter, matchesFilter } = require('../src/se
 class MemoryMySqlPool {
   constructor() {
     this.tables = new Map();
+    this.queries = [];
   }
 
   table(name) {
@@ -13,6 +14,7 @@ class MemoryMySqlPool {
   }
 
   async execute(sql, parameters = []) {
+    this.queries.push(sql);
     const tableName = sql.match(/`(chat_[a-z_]+)`/)[1];
     const rows = this.table(tableName);
 
@@ -31,12 +33,42 @@ class MemoryMySqlPool {
         error.code = 'ER_DUP_ENTRY';
         throw error;
       }
-      rows.set(id, { document_id: id, document_json: document, expires_at: expiresAt });
+      rows.set(id, {
+        document_id: id,
+        document_json: document,
+        expires_at: expiresAt,
+        ...(sql.includes('user_id, session_id, ip_hash')
+          ? {
+            user_id: parameters[3],
+            session_id: parameters[4],
+            ip_hash: parameters[5],
+            connected_at: parameters[6],
+            last_seen_at: parameters[7],
+          }
+          : {}),
+      });
       return [{ affectedRows: 1 }];
     }
     if (sql.startsWith('UPDATE')) {
-      const [document, expiresAt, id] = parameters;
-      if (rows.has(id)) rows.set(id, { document_id: id, document_json: document, expires_at: expiresAt });
+      const securityIpUpdate = sql.includes('session_id = ?');
+      const [document, expiresAt] = parameters;
+      const id = securityIpUpdate ? parameters[7] : parameters[2];
+      if (rows.has(id)) {
+        rows.set(id, {
+          document_id: id,
+          document_json: document,
+          expires_at: expiresAt,
+          ...(securityIpUpdate
+            ? {
+              user_id: parameters[2],
+              session_id: parameters[3],
+              ip_hash: parameters[4],
+              connected_at: parameters[5],
+              last_seen_at: parameters[6],
+            }
+            : {}),
+        });
+      }
       return [{ affectedRows: Number(rows.has(id)) }];
     }
     if (sql.startsWith('DELETE') && sql.includes('document_id = ?')) {
@@ -145,6 +177,43 @@ test('MySQL adapter stores admin accounts and stranger records in separate colle
     username: 'admin',
     passwordHash: '$2b$12$hashed',
     isActive: true,
+  });
+
+  test('MySQL adapter persists encrypted security IP history with indexed fields and updates last seen', async () => {
+    const pool = new MemoryMySqlPool();
+    const database = createMySqlDatabase(pool);
+    const history = database.collection('security_ip_history');
+    const connectedAt = new Date('2027-01-02T10:00:00.000Z');
+    const lastSeenAt = new Date('2027-01-02T10:01:00.000Z');
+
+    await history.insertOne({
+      sessionId: 'socket-session',
+      userId: 'guest-session',
+      encryptedIp: { iv: 'iv', value: 'ciphertext', tag: 'tag', hash: 'ip-hash' },
+      ipVersion: 4,
+      connectedAt,
+      lastSeenAt: connectedAt,
+      expiresAt: new Date('2027-04-02T10:00:00.000Z'),
+    });
+    await history.updateOne(
+      { sessionId: 'socket-session', userId: 'guest-session' },
+      { $set: { lastSeenAt, expiresAt: new Date('2027-04-02T10:01:00.000Z') } },
+    );
+
+    const stored = await history.findOne({ sessionId: 'socket-session' });
+    await history.find({
+      'encryptedIp.hash': 'ip-hash',
+      expiresAt: { $gt: new Date('2027-01-02T09:00:00.000Z') },
+    }).toArray();
+    assert.equal(stored.userId, 'guest-session');
+    assert.equal(stored.encryptedIp.value, 'ciphertext');
+    assert.equal(stored.lastSeenAt.toISOString(), lastSeenAt.toISOString());
+    assert.equal(pool.table('chat_security_ip_history').get('socket-session').ip_hash, 'ip-hash');
+    assert.match(pool.table('chat_security_ip_history').get('socket-session').document_json, /ciphertext/);
+    assert.equal(pool.table('chat_security_ip_history').get('socket-session').document_json.includes('8.8.8.8'), false);
+    assert.ok(pool.queries.some((query) => (
+      query.includes('ip_hash = ?') && query.includes('expires_at > ?')
+    )));
   });
   await database.collection('strangers').insertOne({
     _id: 'room-one',

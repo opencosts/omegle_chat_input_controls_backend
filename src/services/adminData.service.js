@@ -23,6 +23,19 @@ function createAdminDataService({ database: databaseService, privateData, tracki
     return filter;
   }
 
+  async function latestSecurityIpByUser(db, userIds) {
+    if (!userIds.length) return new Map();
+    const records = await db.collection('security_ip_history')
+      .find({ userId: { $in: userIds }, expiresAt: { $gt: new Date() } })
+      .sort({ lastSeenAt: -1 })
+      .toArray();
+    const latestByUser = new Map();
+    for (const record of records) {
+      if (!latestByUser.has(record.userId)) latestByUser.set(record.userId, record);
+    }
+    return latestByUser;
+  }
+
   async function getConversationParticipants(db, conversationIds) {
     if (!conversationIds.length) return new Map();
     const participantRecords = await db.collection('conversation_participants')
@@ -34,6 +47,7 @@ function createAdminDataService({ database: databaseService, privateData, tracki
         .project({ userId: 1, displayName: 1, ipLocation: 1 }).toArray()
       : [];
     const userMap = new Map(users.map((user) => [user.userId, user]));
+    const securityIpByUser = await latestSecurityIpByUser(db, userIds);
     const participantsByConversation = new Map();
     for (const participant of participantRecords) {
       const user = userMap.get(participant.userId);
@@ -41,8 +55,9 @@ function createAdminDataService({ database: databaseService, privateData, tracki
       details.push({
         userId: participant.userId,
         name: user?.displayName || 'Anonymous guest',
-        ipAddress: tracking.decryptIp(participant.encryptedIp),
-        location: user?.ipLocation || null,
+        ipAddress: tracking.decryptIp(securityIpByUser.get(participant.userId)?.encryptedIp)
+          || tracking.decryptIp(participant.encryptedIp),
+        location: securityIpByUser.get(participant.userId)?.ipLocation || user?.ipLocation || null,
       });
       participantsByConversation.set(participant.conversationId, details);
     }
@@ -80,9 +95,9 @@ function createAdminDataService({ database: databaseService, privateData, tracki
         { $match: { ...range, type: 'video', status: 'completed' } },
         { $group: { _id: null, durationMs: { $sum: '$durationMs' }, averageMs: { $avg: '$durationMs' } } },
       ]).toArray(),
-      db.collection('users').aggregate([
-        { $match: { ipHash: { $type: 'string' } } },
-        { $group: { _id: '$ipHash' } },
+      db.collection('security_ip_history').aggregate([
+        { $match: { 'encryptedIp.hash': { $type: 'string' }, expiresAt: { $gt: new Date() } } },
+        { $group: { _id: '$encryptedIp.hash' } },
         { $count: 'count' },
       ]).toArray(),
       db.collection('activity_logs').aggregate([
@@ -135,6 +150,15 @@ function createAdminDataService({ database: databaseService, privateData, tracki
       if (normalizedIp && config.trackingConfigured) {
         conditions.push({ ipHash: privateData.hashIp(normalizedIp) });
       }
+      if (normalizedIp && config.securityIpLoggingConfigured) {
+        const ipUsers = await db.collection('security_ip_history')
+          .find({
+            'encryptedIp.hash': privateData.hashIp(normalizedIp),
+            expiresAt: { $gt: new Date() },
+          })
+          .project({ userId: 1 }).toArray();
+        if (ipUsers.length) conditions.push({ userId: { $in: [...new Set(ipUsers.map((item) => item.userId))] } });
+      }
       filter.$or = conditions;
     }
 
@@ -145,6 +169,7 @@ function createAdminDataService({ database: databaseService, privateData, tracki
       db.collection('users').countDocuments(filter),
     ]);
     const userIds = users.map((user) => user.userId);
+    const securityIpByUser = await latestSecurityIpByUser(db, userIds);
     const connections = userIds.length
       ? await db.collection('strangers').find({
         $or: [{ userAId: { $in: userIds } }, { userBId: { $in: userIds } }],
@@ -162,7 +187,10 @@ function createAdminDataService({ database: databaseService, privateData, tracki
     return {
       items: users.map((user) => ({
         ...user,
-        ipAddress: tracking.decryptIp(user.encryptedIp),
+        ipAddress: tracking.decryptIp(securityIpByUser.get(user.userId)?.encryptedIp)
+          || tracking.decryptIp(user.encryptedIp),
+        ipLocation: securityIpByUser.get(user.userId)?.ipLocation || user.ipLocation || null,
+        ipVersion: securityIpByUser.get(user.userId)?.ipVersion || user.ipVersion || null,
         distinctStrangers: peersByUser.get(user.userId)?.size || 0,
         connectionStatus: user.lastHeartbeatAt
           && Date.now() - new Date(user.lastHeartbeatAt).getTime() <= 60_000 ? 'active' : 'inactive',
@@ -238,6 +266,15 @@ function createAdminDataService({ database: databaseService, privateData, tracki
         if (normalizedIp && config.trackingConfigured) {
           conditions.push({ ipHash: privateData.hashIp(normalizedIp) });
         }
+        if (normalizedIp && config.securityIpLoggingConfigured) {
+          const ipUsers = await db.collection('security_ip_history')
+            .find({
+              'encryptedIp.hash': privateData.hashIp(normalizedIp),
+              expiresAt: { $gt: new Date() },
+            })
+            .project({ userId: 1 }).toArray();
+          if (ipUsers.length) conditions.push({ userId: { $in: [...new Set(ipUsers.map((item) => item.userId))] } });
+        }
       }
       if (country) conditions.push({ 'ipLocation.country': new RegExp(`^${escapeRegex(country)}$`, 'i') });
       if (city) conditions.push({ 'ipLocation.city': new RegExp(`^${escapeRegex(city)}$`, 'i') });
@@ -267,6 +304,7 @@ function createAdminDataService({ database: databaseService, privateData, tracki
         db.collection('users').countDocuments(userFilter),
       ]);
       const userIds = users.map((user) => user.userId);
+      const securityIpByUser = await latestSecurityIpByUser(db, userIds);
       const connections = userIds.length
         ? await db.collection('strangers').find({
           $or: [{ userAId: { $in: userIds } }, { userBId: { $in: userIds } }],
@@ -280,7 +318,10 @@ function createAdminDataService({ database: databaseService, privateData, tracki
       return {
         items: users.map((user) => ({
           ...user,
-          ipAddress: tracking.decryptIp(user.encryptedIp),
+          ipAddress: tracking.decryptIp(securityIpByUser.get(user.userId)?.encryptedIp)
+            || tracking.decryptIp(user.encryptedIp),
+          ipLocation: securityIpByUser.get(user.userId)?.ipLocation || user.ipLocation || null,
+          ipVersion: securityIpByUser.get(user.userId)?.ipVersion || user.ipVersion || null,
           totalConnections: user.totalConversations || 0,
           distinctStrangers: peersByUser.get(user.userId)?.size || 0,
           connectionStatus: user.lastHeartbeatAt
@@ -310,6 +351,7 @@ function createAdminDataService({ database: databaseService, privateData, tracki
         .project({ userId: 1, displayName: 1, encryptedIp: 1, ipLocation: 1 }).toArray()
       : [];
     const userInfoById = new Map(users.map((user) => [user.userId, user]));
+    const securityIpByUser = await latestSecurityIpByUser(db, userIds);
     return {
       items: connections.map((connection) => ({
         connectionId: connection.connectionId,
@@ -321,16 +363,20 @@ function createAdminDataService({ database: databaseService, privateData, tracki
         userA: {
           userId: connection.userAId,
           name: userInfoById.get(connection.userAId)?.displayName || 'Anonymous guest',
-          ipAddress: tracking.decryptIp(userInfoById.get(connection.userAId)?.encryptedIp)
+          ipAddress: tracking.decryptIp(securityIpByUser.get(connection.userAId)?.encryptedIp)
+            || tracking.decryptIp(userInfoById.get(connection.userAId)?.encryptedIp)
             || tracking.decryptIp(connection.userAIp),
-          location: userInfoById.get(connection.userAId)?.ipLocation || connection.userALocation || null,
+          location: securityIpByUser.get(connection.userAId)?.ipLocation
+            || userInfoById.get(connection.userAId)?.ipLocation || connection.userALocation || null,
         },
         userB: {
           userId: connection.userBId,
           name: userInfoById.get(connection.userBId)?.displayName || 'Anonymous guest',
-          ipAddress: tracking.decryptIp(userInfoById.get(connection.userBId)?.encryptedIp)
+          ipAddress: tracking.decryptIp(securityIpByUser.get(connection.userBId)?.encryptedIp)
+            || tracking.decryptIp(userInfoById.get(connection.userBId)?.encryptedIp)
             || tracking.decryptIp(connection.userBIp),
-          location: userInfoById.get(connection.userBId)?.ipLocation || connection.userBLocation || null,
+          location: securityIpByUser.get(connection.userBId)?.ipLocation
+            || userInfoById.get(connection.userBId)?.ipLocation || connection.userBLocation || null,
         },
       })),
       page,
@@ -391,26 +437,72 @@ function createAdminDataService({ database: databaseService, privateData, tracki
     const db = await database();
     const activeUser = (await tracking.getActiveUsers()).find((entry) => entry.userId === userId) || null;
     const user = await db.collection('users').findOne({ userId }, { projection: { ipHash: 0, gpsLocation: 0 } });
+    const [securitySessions, securitySessionCount, firstSecuritySession] = await Promise.all([
+      db.collection('security_ip_history').find({
+        userId,
+        expiresAt: { $gt: new Date() },
+      }).sort({ connectedAt: -1 }).limit(20).toArray(),
+      db.collection('security_ip_history').countDocuments({ userId, expiresAt: { $gt: new Date() } }),
+      db.collection('security_ip_history').find({
+        userId,
+        expiresAt: { $gt: new Date() },
+      }).sort({ connectedAt: 1 }).limit(1).toArray(),
+    ]);
+    const latestSecuritySession = securitySessions[0] || null;
     if (!user) {
-      if (!activeUser) throw new HttpError(404, 'User record was not found.', 'USER_NOT_FOUND');
+      if (!activeUser && !securitySessions.length) {
+        throw new HttpError(404, 'User record was not found.', 'USER_NOT_FOUND');
+      }
       return {
         ...activeUser,
+        userId,
         displayName: null,
-        firstSeenAt: activeUser.connectedAt,
-        lastSeenAt: activeUser.lastActivityAt,
-        totalSessions: 1,
+        ipAddress: tracking.decryptIp(latestSecuritySession?.encryptedIp) || activeUser?.ipAddress || null,
+        ipVersion: latestSecuritySession?.ipVersion || activeUser?.ipVersion || null,
+        ipLocation: latestSecuritySession?.ipLocation || activeUser?.ipLocation || null,
+        firstSeenAt: firstSecuritySession[0]?.connectedAt || activeUser?.connectedAt || null,
+        lastSeenAt: latestSecuritySession?.lastSeenAt || activeUser?.lastActivityAt || null,
+        totalSessions: Math.max(securitySessionCount, activeUser ? 1 : 0),
         totalConversations: 0,
         totalVideoCalls: 0,
         totalTextChats: 0,
         totalConversationDurationMs: 0,
-        totalOnlineDurationMs: activeUser.connectionDurationMs,
+        totalOnlineDurationMs: activeUser?.connectionDurationMs || 0,
         distinctStrangers: 0,
-        sessions: [],
+        sessions: securitySessions.map((session) => ({
+          ...session,
+          ipAddress: tracking.decryptIp(session.encryptedIp),
+          onlineDurationMs: Math.max(
+            0,
+            new Date(session.disconnectedAt || session.lastSeenAt).getTime()
+              - new Date(session.connectedAt).getTime(),
+          ),
+          encryptedIp: undefined,
+        })),
         connections: [],
       };
     }
     const sessions = await db.collection('user_sessions').find({ userId })
       .sort({ connectedAt: -1 }).limit(20).toArray();
+    const securityBySession = new Map(securitySessions.map((session) => [session.sessionId, session]));
+    const combinedSessions = new Map();
+    for (const session of sessions) {
+      const securitySession = securityBySession.get(session.sessionId);
+      combinedSessions.set(session.sessionId, {
+        ...session,
+        ...(securitySession || {}),
+        ipAddress: tracking.decryptIp(securitySession?.encryptedIp)
+          || tracking.decryptIp(session.encryptedIp),
+      });
+    }
+    for (const session of securitySessions) {
+      if (!combinedSessions.has(session.sessionId)) {
+        combinedSessions.set(session.sessionId, {
+          ...session,
+          ipAddress: tracking.decryptIp(session.encryptedIp),
+        });
+      }
+    }
     const connectionFilter = {
       $or: [{ userAId: userId }, { userBId: userId }],
     };
@@ -431,7 +523,7 @@ function createAdminDataService({ database: databaseService, privateData, tracki
       : [];
     const peerNames = new Map(peers.map((peer) => [peer.userId, peer.displayName || 'Anonymous guest']));
     const now = Date.now();
-    const sessionsWithDuration = sessions.map((session) => {
+    const sessionsWithDuration = [...combinedSessions.values()].map((session) => {
       const isActive = !session.disconnectedAt
         && session.lastSeenAt
         && now - new Date(session.lastSeenAt).getTime() <= 60_000;
@@ -446,8 +538,12 @@ function createAdminDataService({ database: databaseService, privateData, tracki
     ), 0);
     return {
       ...user,
-      ipAddress: tracking.decryptIp(user.encryptedIp),
+      ipAddress: tracking.decryptIp(latestSecuritySession?.encryptedIp)
+        || tracking.decryptIp(user.encryptedIp),
+      ipVersion: latestSecuritySession?.ipVersion || user.ipVersion || null,
+      ipLocation: latestSecuritySession?.ipLocation || user.ipLocation || null,
       encryptedIp: undefined,
+      totalSessions: Math.max(user.totalSessions || 0, securitySessionCount),
       distinctStrangers: distinctStrangers.size,
       connectionStatus: user.lastHeartbeatAt
         && now - new Date(user.lastHeartbeatAt).getTime() <= 60_000 ? 'active' : 'inactive',
@@ -479,17 +575,27 @@ function createAdminDataService({ database: databaseService, privateData, tracki
     if (ip) {
       const normalizedIp = privateData.normalizeIp(ip);
       if (!normalizedIp) throw new HttpError(400, 'The IP address is invalid.', 'INVALID_IP_ADDRESS');
-      if (!config.trackingConfigured) {
-        throw new HttpError(503, 'IP lookups are unavailable because encrypted tracking is not configured.', 'IP_LOOKUP_UNAVAILABLE');
+      if (!config.securityIpLoggingConfigured) {
+        throw new HttpError(503, 'IP history is unavailable because security IP storage is not configured.', 'IP_LOOKUP_UNAVAILABLE');
       }
       const ipHash = privateData.hashIp(normalizedIp);
-      const [currentIpUsers, ipSessions] = await Promise.all([
+      const [currentIpUsers, ipSessions, securitySessions] = await Promise.all([
         db.collection('users').find({ ipHash }).project({ userId: 1 }).toArray(),
         db.collection('user_sessions').find({ 'encryptedIp.hash': ipHash })
           .sort({ connectedAt: -1 }).toArray(),
+        db.collection('security_ip_history').find({
+          'encryptedIp.hash': ipHash,
+          expiresAt: { $gt: new Date() },
+        }).sort({ lastSeenAt: -1 }).toArray(),
       ]);
-      const currentUserIds = currentIpUsers.map((user) => user.userId);
+      const currentUserIds = [...new Set([
+        ...currentIpUsers.map((user) => user.userId),
+        ...securitySessions.map((session) => session.userId),
+      ])];
       const sessionByUser = new Map();
+      for (const session of securitySessions) {
+        if (!sessionByUser.has(session.userId)) sessionByUser.set(session.userId, session);
+      }
       for (const session of ipSessions) {
         if (!sessionByUser.has(session.userId)) sessionByUser.set(session.userId, session);
       }
@@ -514,14 +620,6 @@ function createAdminDataService({ database: databaseService, privateData, tracki
       ]);
       const userMap = new Map(users.map((user) => [user.userId, user]));
       const currentLocationMap = new Map(currentLocations.map((item) => [item.userId, item]));
-      const ipConnections = userIds.length
-        ? await db.collection('strangers').countDocuments({
-          $or: [
-            { userAId: { $in: userIds } },
-            { userBId: { $in: userIds } },
-          ],
-        })
-        : 0;
       const items = userIds.flatMap((id) => {
         const session = sessionByUser.get(id);
         const location = session?.ipLocation || currentLocationMap.get(id);
@@ -540,11 +638,10 @@ function createAdminDataService({ database: databaseService, privateData, tracki
           userName: user.displayName || 'Anonymous guest',
           ipAddress: tracking.decryptIp(session?.encryptedIp) || tracking.decryptIp(user.encryptedIp),
           ipVersion: session?.ipVersion || (currentUserIdSet.has(id)
-            ? (normalizedIp.includes(':') ? 6 : 4)
-            : null),
+            ? (normalizedIp.includes(':') ? 6 : 4) : null),
           isp: location.isp || null,
           timeZone: location.timeZone || null,
-          ipConnectionCount: ipConnections,
+          ipConnectionCount: securitySessions.length,
           totalConversations: user.totalConversations || 0,
           totalConversationDurationMs: user.totalConversationDurationMs || 0,
           lastSeenAt: session?.lastSeenAt || session?.disconnectedAt || session?.connectedAt || location.updatedAt,
@@ -559,50 +656,85 @@ function createAdminDataService({ database: databaseService, privateData, tracki
       };
     }
 
-    const filter = {
+    const now = new Date();
+    const securityFilter = { expiresAt: { $gt: now } };
+    if (userId) securityFilter.userId = userId;
+    const securitySessions = await db.collection('security_ip_history')
+      .find(securityFilter).sort({ lastSeenAt: -1 }).toArray();
+    const latestByUser = new Map();
+    for (const session of securitySessions) {
+      const location = session.ipLocation;
+      if (!latestByUser.has(session.userId)
+        && Number.isFinite(location?.latitude)
+        && Number.isFinite(location?.longitude)) {
+        latestByUser.set(session.userId, session);
+      }
+    }
+
+    const locationFilter = {
       source: 'ip-approximate',
       coordinates: { $type: 'object' },
-      expiresAt: { $gt: new Date() },
+      expiresAt: { $gt: now },
     };
-    if (userId) filter.userId = userId;
-    const [locations, total] = await Promise.all([
-      db.collection('user_locations').find(filter).sort({ updatedAt: -1 })
-        .skip((page - 1) * limit).limit(limit).toArray(),
-      db.collection('user_locations').countDocuments(filter),
-    ]);
-    const userIds = [...new Set(locations.map((location) => location.userId))];
-    const users = await db.collection('users').find({ userId: { $in: userIds } })
-      .project({
-        userId: 1,
-        displayName: 1,
-        encryptedIp: 1,
-        ipVersion: 1,
-        totalConversations: 1,
-        totalConversationDurationMs: 1,
-        lastSeenAt: 1,
-      }).toArray();
+    if (userId) locationFilter.userId = userId;
+    const legacyLocations = await db.collection('user_locations').find(locationFilter)
+      .sort({ updatedAt: -1 }).toArray();
+    for (const location of legacyLocations) {
+      if (!latestByUser.has(location.userId)) latestByUser.set(location.userId, location);
+    }
+
+    const locationRecords = [...latestByUser.values()];
+    const userIds = [...new Set(locationRecords.map((record) => record.userId))];
+    const users = userIds.length
+      ? await db.collection('users').find({ userId: { $in: userIds } })
+        .project({
+          userId: 1,
+          displayName: 1,
+          encryptedIp: 1,
+          ipVersion: 1,
+          totalConversations: 1,
+          totalConversationDurationMs: 1,
+          lastSeenAt: 1,
+        }).toArray()
+      : [];
     const userMap = new Map(users.map((user) => [user.userId, user]));
+    const sessionsByIp = new Map();
+    for (const session of securitySessions) {
+      const hash = session.encryptedIp?.hash;
+      if (hash) sessionsByIp.set(hash, (sessionsByIp.get(hash) || 0) + 1);
+    }
+    const items = locationRecords.map((record) => {
+      const user = userMap.get(record.userId) || {};
+      const isSecuritySession = Boolean(record.sessionId);
+      const location = isSecuritySession ? record.ipLocation : record;
+      const coordinates = isSecuritySession && Number.isFinite(location?.latitude)
+        && Number.isFinite(location?.longitude)
+        ? { type: 'Point', coordinates: [location.longitude, location.latitude] }
+        : location?.coordinates;
+      const ipHash = isSecuritySession ? record.encryptedIp?.hash : null;
+      return {
+        ...location,
+        coordinates,
+        source: 'ip-approximate',
+        userId: record.userId,
+        userName: user.displayName || 'Anonymous guest',
+        ipAddress: tracking.decryptIp(isSecuritySession ? record.encryptedIp : user.encryptedIp),
+        ipVersion: record.ipVersion || user.ipVersion || null,
+        isp: location?.isp || null,
+        timeZone: location?.timeZone || null,
+        ipConnectionCount: ipHash ? sessionsByIp.get(ipHash) || 0 : null,
+        totalConversations: user.totalConversations || 0,
+        totalConversationDurationMs: user.totalConversationDurationMs || 0,
+        lastSeenAt: record.lastSeenAt || record.disconnectedAt || record.connectedAt
+          || user.lastSeenAt || record.updatedAt,
+      };
+    }).sort((left, right) => new Date(right.lastSeenAt || 0) - new Date(left.lastSeenAt || 0));
     return {
-      items: locations.map((location) => {
-        const user = userMap.get(location.userId) || {};
-        return {
-          ...location,
-          userId: location.userId,
-          userName: user.displayName || 'Anonymous guest',
-          ipAddress: tracking.decryptIp(user.encryptedIp),
-          ipVersion: user.ipVersion || null,
-          isp: location.isp || null,
-          timeZone: location.timeZone || null,
-          ipConnectionCount: null,
-          totalConversations: user.totalConversations || 0,
-          totalConversationDurationMs: user.totalConversationDurationMs || 0,
-          lastSeenAt: user.lastSeenAt || location.updatedAt,
-        };
-      }),
+      items: items.slice((page - 1) * limit, page * limit),
       page,
       limit,
-      total,
-      pages: Math.ceil(total / limit),
+      total: items.length,
+      pages: Math.ceil(items.length / limit),
     };
   }
 

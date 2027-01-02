@@ -29,6 +29,8 @@ function readUserAgent(userAgent = '') {
 function createTrackingService({ config, database, privateData, geoIp, logger }) {
   const IDENTIFIABLE_RETENTION_MS = (config.identifiableRetentionDays || 30) * 24 * 60 * 60 * 1000;
   const CONVERSATION_RETENTION_MS = (config.conversationRetentionDays || 90) * 24 * 60 * 60 * 1000;
+  const SECURITY_IP_RETENTION_MS = (config.securityIpRetentionDays || 90) * 24 * 60 * 60 * 1000;
+  const SECURITY_IP_HEARTBEAT_INTERVAL_MS = 60 * 1000;
   const connectedSockets = new Map();
   const activeConversationParticipants = new Map();
   const pendingOperations = new Map();
@@ -87,6 +89,93 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
       metadata: options.metadata || {},
       expiresAt: new Date(now.getTime() + IDENTIFIABLE_RETENTION_MS),
     });
+  }
+
+  async function recordSecurityIp(socket) {
+    const db = await database.getDatabase();
+    if (!db) {
+      if (config.nodeEnv === 'production') {
+        throw new Error('Security IP history storage is not configured.');
+      }
+      return false;
+    }
+
+    const sessionId = typeof socket.id === 'string' ? socket.id : randomUUID();
+    const directAddress = privateData.normalizeIp(socket.handshake.address);
+    const remoteAddress = privateData.isPublicIp(directAddress) ? directAddress : '';
+    if (!privateData.isPublicIp(remoteAddress)) {
+      socket.data.securityIpStored = false;
+      logger?.warn?.({ userId: socket.data.guestId, sessionId },
+        'Skipping security IP history because the direct peer address is not globally routable');
+      if (config.nodeEnv === 'production') {
+        throw new Error('The direct peer address is not globally routable.');
+      }
+      return false;
+    }
+
+    const encryptedIp = privateData.encryptIp(remoteAddress);
+    if (!encryptedIp) throw new Error('Security IP encryption is not configured.');
+
+    const connectedAt = new Date();
+    let ipLocation = null;
+    try {
+      ipLocation = await geoIp.lookup(remoteAddress);
+    } catch (error) {
+      logger.error({ err: error }, 'Local GeoIP lookup failed; continuing without approximate location');
+    }
+
+    await db.collection('security_ip_history').insertOne({
+      sessionId,
+      userId: socket.data.guestId,
+      encryptedIp,
+      ipVersion: remoteAddress.includes(':') ? 6 : 4,
+      ipLocation,
+      connectedAt,
+      lastSeenAt: connectedAt,
+      expiresAt: new Date(connectedAt.getTime() + SECURITY_IP_RETENTION_MS),
+    });
+    socket.data.securityIpSessionId = sessionId;
+    socket.data.securityIpLastSeenAt = connectedAt;
+    socket.data.securityIpStored = true;
+    return true;
+  }
+
+  async function recordSecurityHeartbeat(socket, now = new Date()) {
+    const sessionId = socket.data.securityIpSessionId;
+    const lastSeenAt = socket.data.securityIpLastSeenAt;
+    if (!socket.data.securityIpStored || !sessionId
+      || (lastSeenAt && now.getTime() - lastSeenAt.getTime() < SECURITY_IP_HEARTBEAT_INTERVAL_MS)) {
+      return;
+    }
+    const db = await database.getDatabase();
+    if (!db) throw new Error('Security IP history storage is unavailable.');
+    await db.collection('security_ip_history').updateOne(
+      { sessionId, userId: socket.data.guestId, disconnectedAt: { $exists: false } },
+      {
+        $set: {
+          lastSeenAt: now,
+          expiresAt: new Date(now.getTime() + SECURITY_IP_RETENTION_MS),
+        },
+      },
+    );
+    socket.data.securityIpLastSeenAt = now;
+  }
+
+  async function recordSecurityDisconnected(socket, now = new Date()) {
+    const sessionId = socket.data.securityIpSessionId;
+    if (!socket.data.securityIpStored || !sessionId) return;
+    const db = await database.getDatabase();
+    if (!db) throw new Error('Security IP history storage is unavailable.');
+    await db.collection('security_ip_history').updateOne(
+      { sessionId, userId: socket.data.guestId, disconnectedAt: { $exists: false } },
+      {
+        $set: {
+          disconnectedAt: now,
+          lastSeenAt: now,
+          expiresAt: new Date(now.getTime() + SECURITY_IP_RETENTION_MS),
+        },
+      },
+    );
   }
 
   async function updateLocation(database, userId, location, source, now) {
@@ -234,8 +323,8 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
       && !previousUser.isOnline
       && previousUser.lastSeenAt
       && now.getTime() - previousUser.lastSeenAt.getTime() <= 5 * 60 * 1000;
-    const remoteAddress = privateData.normalizeIp(socket.handshake.address);
-    const encryptedIp = remoteAddress ? privateData.encryptIp(remoteAddress) : null;
+    const directAddress = privateData.normalizeIp(socket.handshake.address);
+    const remoteAddress = privateData.isPublicIp(directAddress) ? directAddress : '';
     const userAgent = socket.handshake.headers['user-agent'] || '';
     const clientInfo = readUserAgent(userAgent);
     let ipLocation = null;
@@ -254,13 +343,12 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
         $set: {
           lastSeenAt: now,
           isOnline: true,
-          encryptedIp,
-          ipHash: encryptedIp?.hash || null,
           ipVersion: remoteAddress ? (remoteAddress.includes(':') ? 6 : 4) : null,
           ...clientInfo,
           ipLocation,
           expiresAt,
         },
+        $unset: { encryptedIp: '', ipHash: '' },
         $setOnInsert: {
           userId,
           displayName: null,
@@ -279,7 +367,6 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
       userId,
       connectedAt: now,
       lastSeenAt: now,
-      encryptedIp,
       ipVersion: remoteAddress ? (remoteAddress.includes(':') ? 6 : 4) : null,
       ipLocation,
       ...clientInfo,
@@ -365,6 +452,7 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
     for (const [userId, sockets] of connectedSockets) {
       let connectedAt = null;
       let lastActivityAt = null;
+      const sessionIds = [];
       for (const socket of sockets) {
         const heartbeatAt = socket.data.lastHeartbeatAt instanceof Date
           ? socket.data.lastHeartbeatAt.getTime()
@@ -379,6 +467,9 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
         lastActivityAt = lastActivityAt === null || heartbeatAt > lastActivityAt
           ? heartbeatAt
           : lastActivityAt;
+        if (typeof socket.data.securityIpSessionId === 'string') {
+          sessionIds.push(socket.data.securityIpSessionId);
+        }
       }
       if (connectedAt === null || lastActivityAt === null) continue;
       activeUsers.set(userId, {
@@ -390,6 +481,7 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
         activeChat: null,
         ipAddress: null,
         ipLocation: null,
+        sessionIds,
       });
     }
 
@@ -408,31 +500,50 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
       }
     }
 
-    const db = await getDatabase();
+    const db = await database.getDatabase();
     if (db && activeUsers.size) {
-      const nowDate = new Date(now);
-      const userIds = [...activeUsers.keys()];
-      const consents = await db.collection('tracking_consents')
-        .find({ userId: { $in: userIds }, active: true, expiresAt: { $gt: nowDate } })
-        .project({ userId: 1 })
-        .toArray();
-      const consentedIds = consents.map((consent) => consent.userId);
-      const records = consentedIds.length
-        ? await db.collection('users').find({ userId: { $in: consentedIds } })
-          .project({ userId: 1, encryptedIp: 1, ipLocation: 1 })
-          .toArray()
-        : [];
-      const recordsById = new Map(records.map((record) => [record.userId, record]));
-      for (const userId of consentedIds) {
-        const record = recordsById.get(userId);
-        if (!record) continue;
-        const activeUser = activeUsers.get(userId);
-        activeUser.ipAddress = privateData.decryptIp(record.encryptedIp);
-        activeUser.ipLocation = record.ipLocation || null;
+      const sessionIds = [...activeUsers.values()].flatMap((user) => user.sessionIds);
+      if (sessionIds.length) {
+        const records = await db.collection('security_ip_history')
+          .find({ sessionId: { $in: sessionIds } })
+          .toArray();
+        records.sort((left, right) => right.lastSeenAt - left.lastSeenAt);
+        for (const record of records) {
+          const activeUser = activeUsers.get(record.userId);
+          if (!activeUser || activeUser.ipAddress) continue;
+          activeUser.ipAddress = privateData.decryptIp(record.encryptedIp);
+          activeUser.ipVersion = record.ipVersion || null;
+          activeUser.ipLocation = record.ipLocation || null;
+        }
+      }
+      const usersWithoutSecurityIp = [...activeUsers.values()]
+        .filter((user) => !user.ipAddress)
+        .map((user) => user.userId);
+      if (usersWithoutSecurityIp.length) {
+        const consents = await db.collection('tracking_consents')
+          .find({
+            userId: { $in: usersWithoutSecurityIp },
+            active: true,
+            expiresAt: { $gt: new Date(now) },
+          })
+          .project({ userId: 1 }).toArray();
+        const consentedIds = consents.map((consent) => consent.userId);
+        if (consentedIds.length) {
+          const records = await db.collection('users').find({ userId: { $in: consentedIds } })
+            .project({ userId: 1, encryptedIp: 1, ipLocation: 1, ipVersion: 1 })
+            .toArray();
+          for (const record of records) {
+            const activeUser = activeUsers.get(record.userId);
+            if (!activeUser || activeUser.ipAddress) continue;
+            activeUser.ipAddress = privateData.decryptIp(record.encryptedIp);
+            activeUser.ipVersion = record.ipVersion || null;
+            activeUser.ipLocation = record.ipLocation || null;
+          }
+        }
       }
     }
 
-    return [...activeUsers.values()]
+    return [...activeUsers.values()].map(({ sessionIds, ...user }) => user)
       .sort((left, right) => right.lastActivityAt.localeCompare(left.lastActivityAt));
   }
 
@@ -508,15 +619,7 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
     const consentedIds = new Set(consents.map((consent) => consent.userId));
     if (consentedIds.size === 0) return;
 
-    const users = await database.collection('users')
-      .find({ userId: { $in: [...consentedIds] } })
-      .project({ userId: 1, encryptedIp: 1, ipLocation: 1 })
-      .toArray();
-    const usersById = new Map(users.map((user) => [user.userId, user]));
-    const participants = [...consentedIds].map((userId) => ({
-      userId,
-      encryptedIp: usersById.get(userId)?.encryptedIp || null,
-    }));
+    const participants = [...consentedIds].map((userId) => ({ userId }));
     try {
       await database.collection('conversations').insertOne({
         _id: roomId,
@@ -529,14 +632,13 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
       if (error.code === 11000) return;
       throw error;
     }
-    await Promise.all(participants.map(({ userId, encryptedIp }) => upsertOne(
+    await Promise.all(participants.map(({ userId }) => upsertOne(
       database.collection('conversation_participants'),
       { conversationId: roomId, userId },
       {
         $setOnInsert: {
           conversationId: roomId,
           userId,
-          encryptedIp,
           joinedAt: now,
         },
       },
@@ -699,6 +801,9 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
     getActiveUsers,
     recordConnected,
     recordDisconnected,
+    recordSecurityIp,
+    recordSecurityHeartbeat,
+    recordSecurityDisconnected,
     recordConversationStarted,
     recordConversationEnded,
     hasConsent,

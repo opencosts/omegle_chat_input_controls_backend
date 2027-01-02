@@ -157,6 +157,75 @@ test('socket connections require a signed guest token', async () => {
   }
 });
 
+test('security IP capture uses the direct socket peer and ignores forwarded headers', async () => {
+  const tokenService = createGuestTokenService(config);
+  const session = tokenService.issueGuestToken();
+  let capturedSocket;
+  const tracking = {
+    async recordSecurityIp(socket) { capturedSocket = socket; },
+    registerSocket() {},
+    unregisterSocket() {},
+    async recordConnected() {},
+    async recordDisconnected() {},
+    async recordSecurityDisconnected() {},
+  };
+  const httpServer = http.createServer();
+  const ioServer = createSocketServer(httpServer, {
+    config,
+    matchmaking: createMatchmakingService(),
+    tokenService,
+    tracking,
+    logger,
+  });
+  await new Promise((resolve) => httpServer.listen(0, resolve));
+  const address = httpServer.address();
+  const client = createClient(`http://127.0.0.1:${address.port}`, {
+    auth: { token: session.token },
+    extraHeaders: { 'x-forwarded-for': '8.8.8.8' },
+    transports: ['websocket'],
+  });
+
+  try {
+    await waitFor(client, 'connect');
+    assert.ok(capturedSocket);
+    assert.notEqual(capturedSocket.handshake.address, '8.8.8.8');
+    assert.equal(capturedSocket.data.guestId, session.guestId);
+  } finally {
+    client.disconnect();
+    await new Promise((resolve) => ioServer.close(resolve));
+  }
+});
+
+test('guest sockets are rejected when configured security IP persistence fails', async () => {
+  const tokenService = createGuestTokenService(config);
+  const session = tokenService.issueGuestToken();
+  const httpServer = http.createServer();
+  const ioServer = createSocketServer(httpServer, {
+    config,
+    matchmaking: createMatchmakingService(),
+    tokenService,
+    tracking: {
+      async recordSecurityIp() { throw new Error('database unavailable'); },
+    },
+    logger,
+  });
+  await new Promise((resolve) => httpServer.listen(0, resolve));
+  const address = httpServer.address();
+  const client = createClient(`http://127.0.0.1:${address.port}`, {
+    auth: { token: session.token },
+    transports: ['websocket'],
+    reconnection: false,
+  });
+
+  try {
+    const error = await waitFor(client, 'connect_error');
+    assert.match(error.message, /securely initialized/i);
+  } finally {
+    client.disconnect();
+    await new Promise((resolve) => ioServer.close(resolve));
+  }
+});
+
 test('matched room lifecycle records server-selected mode and close reason once', async () => {
   const tokenService = createGuestTokenService(config);
   const firstSession = tokenService.issueGuestToken();

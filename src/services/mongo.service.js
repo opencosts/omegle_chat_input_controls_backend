@@ -30,6 +30,12 @@ function createMongoService(config) {
               { key: { 'encryptedIp.hash': 1, connectedAt: -1 }, name: 'sessions_ip_date' },
               { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: 'sessions_retention' },
             ]),
+            database.collection('security_ip_history').createIndexes([
+              { key: { sessionId: 1 }, unique: true, name: 'security_ip_session_id' },
+              { key: { userId: 1, connectedAt: -1 }, name: 'security_ip_user_date' },
+              { key: { 'encryptedIp.hash': 1, lastSeenAt: -1 }, name: 'security_ip_hash_date' },
+              { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: 'security_ip_retention' },
+            ]),
             database.collection('conversations').createIndexes([
               { key: { startedAt: -1 }, name: 'conversations_start_date' },
               { key: { type: 1, startedAt: -1 }, name: 'conversations_type_date' },
@@ -73,6 +79,7 @@ function createMongoService(config) {
           await recoverPersistentData(database, new Date(), {
             identifiableRetentionDays: config.identifiableRetentionDays,
             conversationRetentionDays: config.conversationRetentionDays,
+            securityIpRetentionDays: config.securityIpRetentionDays,
           });
           return database;
         })

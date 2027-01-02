@@ -24,6 +24,7 @@ test('admin username/password login creates a signed cookie session', async () =
     NODE_ENV: 'test',
     JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
     MYSQL_URL: 'mysql://user:password@localhost:3306/stranger_chat',
+    IP_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64'),
   });
   const password = 'test-admin-password';
   const admin = {
@@ -74,6 +75,7 @@ test('admin username/password login creates a signed cookie session', async () =
     NODE_ENV: 'production',
     JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
     MYSQL_URL: 'mysql://user:password@localhost:3306/stranger_chat',
+    IP_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64'),
   });
   const productionAuth = createAdminAuthService(productionConfig, database);
   const productionHeaders = [];

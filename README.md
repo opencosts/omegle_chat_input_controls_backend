@@ -34,9 +34,15 @@ Changing `DATABASE_TYPE` selects a provider; it does not copy data between
 databases. To use MongoDB, set `DATABASE_TYPE=mongodb`, `MONGODB_URI`, and
 `MONGODB_DATABASE`.
 
-If no connection URL is configured, chat still runs but persistent tracking and
-admin data are unavailable. Activity tracking additionally requires
-`IP_ENCRYPTION_KEY`. Admins sign in with a username and password stored in the
+Development may run without a database; in production, guest sockets are
+refused if security IP history cannot be persisted or the direct peer address
+is not globally routable. A configured database requires `IP_ENCRYPTION_KEY`;
+keep this stable across restarts so stored IPs remain decryptable. Set
+`SECURITY_IP_RETENTION_DAYS` to a value from
+1 to 90 (default 90). The backend stores only a globally routable direct peer
+address; it does not trust forwarded headers. If a reverse proxy is introduced,
+the proxy address must be explicitly trusted and verified before changing this
+resolver; arbitrary `X-Forwarded-For` values are never accepted. Admins sign in with a username and password stored in the
 separate `admin_users` collection/table; passwords are bcrypt-hashed and admin
 sessions use secure HTTP-only cookies. Production cookies are partitioned for
 cross-site frontend/API deployments; for broader browser compatibility, serve
@@ -47,27 +53,32 @@ external geolocation provider.
 
 ### Stranger analytics and privacy
 
-The existing `users`, `user_sessions`, `strangers`, `activity_logs`, and
-`user_locations` collections/tables power the admin stranger directory,
-connection history, and IP map. Session rows are the IP-history record; IPs are
-AES-GCM encrypted at rest with a keyed hash for exact-IP lookup. Connection
-edges refer to stranger IDs and do not duplicate IP ciphertext. MongoDB indexes
-for visitor IDs, IP hashes, heartbeat/activity timestamps, session history,
-connection participants, and retention are created during database startup.
+The `security_ip_history` collection/table stores one encrypted network-IP
+record per guest socket session, with its guest ID, session ID, IP version,
+connection/last-seen timestamps, approximate GeoIP metadata, and expiry. IPs
+use AES-GCM encryption at rest and a keyed hash for exact lookup. MongoDB and
+MySQL create session, visitor/date, IP-hash/date, and retention indexes during
+startup. Optional profile/session tables remain controlled by Privacy Controls.
 The MySQL provider continues using its existing `chat_*` JSON tables and
 document/retention indexes; no separate schema migration is required.
 
-Persistent profile, IP, and relationship tracking is recorded only after the
-guest opts in through Privacy Controls; revoking consent deletes the linked
-identifiable records. Identifiable data defaults to 30 days and conversation
-metadata to 90 days. Set `IDENTIFIABLE_RETENTION_DAYS` and
+Security IP history is stored separately from optional analytics for
+security, abuse prevention, and session management. Each encrypted IP record
+is associated with its guest and socket session, includes connection and last
+seen timestamps, and expires within the configured maximum of 90 days. Turning
+optional tracking off does not delete security IP records. Optional profile,
+conversation, and relationship analytics are recorded only after the guest
+opts in through Privacy Controls; revoking consent deletes those analytics
+records. Identifiable analytics defaults to 30 days and conversation metadata
+to 90 days. Set `IDENTIFIABLE_RETENTION_DAYS` and
 `CONVERSATION_RETENTION_DAYS` (1–3650 days) to change these periods. Messages,
 audio, video, device fingerprints, and browser geolocation are not collected.
 
 The chat client sends an authenticated Socket.IO heartbeat every 20 seconds.
 Live presence expires after 60 seconds without a heartbeat and is maintained
-in memory for all valid guest sessions; heartbeat and profile data are persisted
-only for opted-in guests. The `/admin` Socket.IO namespace requires a
+in memory for all valid guest sessions; optional analytics heartbeat/profile
+data are persisted only for opted-in guests, while security IP last-seen times
+are updated separately. The `/admin` Socket.IO namespace requires a
 two-minute admin-only token issued by `GET /api/v1/admin/dashboard/socket-token`;
 `GET /api/v1/admin/dashboard/live` supplies initial live counts, and the Socket.IO
 namespace pushes refreshed totals to authenticated admins every 10 seconds. Admin

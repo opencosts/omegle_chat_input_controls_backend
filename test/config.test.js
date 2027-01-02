@@ -17,6 +17,7 @@ test('environment config applies safe defaults and ignores legacy Redis settings
   assert.equal(config.adminAuthConfigured, false);
   assert.equal(config.identifiableRetentionDays, 30);
   assert.equal(config.conversationRetentionDays, 90);
+  assert.equal(config.securityIpRetentionDays, 90);
   assert.throws(() => loadConfig({ NODE_ENV: 'test' }), /JWT_SECRET/);
   const configWithLegacySetting = loadConfig({
     NODE_ENV: 'test',
@@ -32,20 +33,28 @@ test('environment config applies safe defaults and ignores legacy Redis settings
   });
   assert.equal(mysqlConfig.databaseConfigured, true);
   assert.equal(mysqlConfig.trackingConfigured, true);
+  assert.equal(mysqlConfig.securityIpLoggingConfigured, true);
   assert.equal(mysqlConfig.adminAuthConfigured, true);
   const customRetentionConfig = loadConfig({
     NODE_ENV: 'test',
     JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
     IDENTIFIABLE_RETENTION_DAYS: '14',
     CONVERSATION_RETENTION_DAYS: '180',
+    SECURITY_IP_RETENTION_DAYS: '90',
   });
   assert.equal(customRetentionConfig.identifiableRetentionDays, 14);
   assert.equal(customRetentionConfig.conversationRetentionDays, 180);
+  assert.equal(customRetentionConfig.securityIpRetentionDays, 90);
   assert.throws(() => loadConfig({
     NODE_ENV: 'test',
     JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
     IDENTIFIABLE_RETENTION_DAYS: '0',
   }), /IDENTIFIABLE_RETENTION_DAYS/);
+  assert.throws(() => loadConfig({
+    NODE_ENV: 'test',
+    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
+    SECURITY_IP_RETENTION_DAYS: '91',
+  }), /SECURITY_IP_RETENTION_DAYS/);
   const mysqlService = createDatabaseService(mysqlConfig);
   assert.equal(mysqlService.configured, true);
   assert.equal(createDatabaseService(config).configured, false);
@@ -54,6 +63,7 @@ test('environment config applies safe defaults and ignores legacy Redis settings
     JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
     DATABASE_TYPE: 'mongodb',
     MONGODB_URI: 'mongodb://localhost:27017',
+    IP_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64'),
   });
   assert.equal(mongoConfig.databaseType, 'mongodb');
   assert.equal(mongoConfig.databaseConfigured, true);
@@ -63,6 +73,7 @@ test('environment config applies safe defaults and ignores legacy Redis settings
     JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
     DATABASE_TYPE: 'mongo',
     MONGODB_URI: 'mongodb://localhost:27017',
+    IP_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64'),
   });
   assert.equal(mongoAliasConfig.databaseType, 'mongodb');
   assert.throws(() => loadConfig({
@@ -70,6 +81,11 @@ test('environment config applies safe defaults and ignores legacy Redis settings
     JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
     MYSQL_URL: 'https://example.com/database',
   }), /MYSQL_URL/);
+  assert.throws(() => loadConfig({
+    NODE_ENV: 'test',
+    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
+    MYSQL_URL: 'mysql://user:password@localhost:3306/stranger_chat',
+  }), /IP_ENCRYPTION_KEY is required/);
   assert.throws(() => loadConfig({
     NODE_ENV: 'test',
     JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',

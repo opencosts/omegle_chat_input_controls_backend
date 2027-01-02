@@ -19,6 +19,7 @@ const environmentSchema = z.object({
   GUEST_SESSION_RATE_LIMIT: z.coerce.number().int().positive().default(20),
   IDENTIFIABLE_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
   CONVERSATION_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
+  SECURITY_IP_RETENTION_DAYS: z.coerce.number().int().min(1).max(90).default(90),
   MONGODB_URI: z.string().default(''),
   MONGODB_DATABASE: z.string().default('stranger_chat'),
   IP_ENCRYPTION_KEY: z.string().default(''),
@@ -52,6 +53,9 @@ function loadConfig(environment = process.env) {
   const databaseConfigured = databaseType === 'mysql'
     ? Boolean(config.MYSQL_URL)
     : Boolean(config.MONGODB_URI);
+  if (databaseConfigured && !config.IP_ENCRYPTION_KEY) {
+    throw new Error('IP_ENCRYPTION_KEY is required when a database is configured for security IP history.');
+  }
 
   return Object.freeze({
     nodeEnv: config.NODE_ENV,
@@ -70,6 +74,7 @@ function loadConfig(environment = process.env) {
     guestSessionRateLimit: config.GUEST_SESSION_RATE_LIMIT,
     identifiableRetentionDays: config.IDENTIFIABLE_RETENTION_DAYS,
     conversationRetentionDays: config.CONVERSATION_RETENTION_DAYS,
+    securityIpRetentionDays: config.SECURITY_IP_RETENTION_DAYS,
     mongoUri: config.MONGODB_URI,
     mongoDatabase: config.MONGODB_DATABASE,
     ipEncryptionKey: config.IP_ENCRYPTION_KEY
@@ -77,6 +82,7 @@ function loadConfig(environment = process.env) {
       : null,
     geoIpDbPath: config.GEOIP_DB_PATH,
     trackingConfigured: Boolean(databaseConfigured && config.IP_ENCRYPTION_KEY),
+    securityIpLoggingConfigured: Boolean(databaseConfigured && config.IP_ENCRYPTION_KEY),
     adminAuthConfigured: databaseConfigured,
   });
 }

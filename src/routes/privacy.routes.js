@@ -22,6 +22,8 @@ function createPrivacyRouter({ tokenService, tracking, config }) {
       success: true,
       data: {
         trackingAvailable: tracking.configured,
+        securityIpLoggingAvailable: config.securityIpLoggingConfigured,
+        securityIpRetentionDays: config.securityIpRetentionDays || 90,
         identifiableRetentionDays: config.identifiableRetentionDays || 30,
         conversationRetentionDays: config.conversationRetentionDays || 90,
         messageContentStored: false,

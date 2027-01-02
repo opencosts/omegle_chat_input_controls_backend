@@ -50,13 +50,24 @@ test('database recovery closes stale sessions and conversations once', async () 
   const connectedAt = new Date(lastSeenAt.getTime() - 45_000);
   const database = createDatabase({
     user_sessions: [{ sessionId: 'session-one', userId: 'guest-one', connectedAt, lastSeenAt }],
+    security_ip_history: [{
+      sessionId: 'socket-session-one',
+      userId: 'guest-one',
+      connectedAt,
+      lastSeenAt,
+      expiresAt: new Date(lastSeenAt.getTime() + 90 * 24 * 60 * 60 * 1000),
+    }],
     users: [{ userId: 'guest-one', activeConnections: 2, totalConversationDurationMs: 10, totalOnlineDurationMs: 0, lastSeenAt }],
     conversations: [{ _id: 'room-one', startedAt, status: 'active' }],
     strangers: [{ connectionId: 'room-one', status: 'active' }],
     conversation_participants: [{ conversationId: 'room-one', userId: 'guest-one' }],
   });
 
-  const retention = { identifiableRetentionDays: 7, conversationRetentionDays: 14 };
+  const retention = {
+    identifiableRetentionDays: 7,
+    conversationRetentionDays: 14,
+    securityIpRetentionDays: 90,
+  };
   await recoverPersistentData(database, recoveredAt, retention);
   await recoverPersistentData(database, recoveredAt, retention);
 
@@ -65,6 +76,7 @@ test('database recovery closes stale sessions and conversations once', async () 
   const conversation = (await database.collection('conversations').find({}).toArray())[0];
   const participant = (await database.collection('conversation_participants').find({}).toArray())[0];
   const stranger = (await database.collection('strangers').find({}).toArray())[0];
+  const securitySession = (await database.collection('security_ip_history').find({}).toArray())[0];
   assert.equal(session.disconnectReason, 'server-restart');
   assert.equal(session.expiresAt.getTime(), lastSeenAt.getTime() + 7 * 24 * 60 * 60 * 1000);
   assert.equal(session.onlineDurationMs, 45_000);
@@ -79,4 +91,6 @@ test('database recovery closes stale sessions and conversations once', async () 
   assert.equal(conversation.expiresAt.getTime(), recoveredAt.getTime() + 14 * 24 * 60 * 60 * 1000);
   assert.equal(stranger.expiresAt.getTime(), recoveredAt.getTime() + 7 * 24 * 60 * 60 * 1000);
   assert.equal(participant.expiresAt.getTime(), recoveredAt.getTime() + 7 * 24 * 60 * 60 * 1000);
+  assert.equal(securitySession.disconnectedAt.getTime(), recoveredAt.getTime());
+  assert.equal(securitySession.expiresAt.getTime(), lastSeenAt.getTime() + 90 * 24 * 60 * 60 * 1000);
 });

@@ -103,16 +103,21 @@ function createSocketServer(httpServer, {
 
   io.use((socket, next) => {
     const token = socket.handshake.auth && socket.handshake.auth.token;
-    if (typeof token !== 'string' || !token) {
-      return next(new Error('A guest session is required.'));
-    }
+    if (typeof token !== 'string' || !token) return next(new Error('A guest session is required.'));
+    let guest;
     try {
-      const guest = tokenService.verifyGuestToken(token);
-      socket.data.guestId = guest.sub;
-      return next();
+      guest = tokenService.verifyGuestToken(token);
     } catch (error) {
       return next(error);
     }
+    socket.data.guestId = guest.sub;
+    Promise.resolve(tracking?.recordSecurityIp?.(socket)).then(
+      () => next(),
+      (error) => {
+        logger.error({ err: error, eventName: 'security:ip-capture' }, 'Guest connection security logging failed');
+        next(new Error('The guest session could not be securely initialized.'));
+      },
+    );
   });
 
   io.on('connection', (socket) => {
@@ -136,6 +141,7 @@ function createSocketServer(httpServer, {
         guestId,
         lastHeartbeatAt: Date.now(),
       });
+      await tracking?.recordSecurityHeartbeat?.(socket);
       await tracking?.recordHeartbeat?.(socket);
       publishOnlineCount();
     });
@@ -354,7 +360,10 @@ function createSocketServer(httpServer, {
         if (socketCount <= 0 && key.startsWith(`${guestId}:`)) eventCounts.delete(key);
       }
       const disconnectTracking = Promise.resolve(socket.data.trackingConnectionPromise)
-        .then(() => tracking?.recordDisconnected(socket, 'socket-disconnected'));
+        .then(() => Promise.all([
+          tracking?.recordDisconnected(socket, 'socket-disconnected'),
+          tracking?.recordSecurityDisconnected?.(socket),
+        ]));
       socket.data.trackingDisconnectPromise = disconnectTracking;
       disconnectTracking
         .catch((error) => {
