@@ -115,7 +115,16 @@ function createSocketServer(httpServer, {
       () => next(),
       (error) => {
         logger.error({ err: error, eventName: 'security:ip-capture' }, 'Guest connection security logging failed');
-        next(new Error('The guest session could not be securely initialized.'));
+        const knownFailureCodes = {
+          'Security IP history storage is not configured.': 'SECURITY_IP_STORAGE_UNCONFIGURED',
+          'The direct peer address is not globally routable.': 'SECURITY_IP_ADDRESS_UNAVAILABLE',
+          'Security IP encryption is not configured.': 'SECURITY_IP_ENCRYPTION_UNCONFIGURED',
+        };
+        const socketError = new Error('The guest session could not be securely initialized.');
+        socketError.data = {
+          code: knownFailureCodes[error?.message] || 'SECURITY_IP_CAPTURE_FAILED',
+        };
+        next(socketError);
       },
     );
   });

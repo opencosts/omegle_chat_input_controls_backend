@@ -220,6 +220,7 @@ test('guest sockets are rejected when configured security IP persistence fails',
   try {
     const error = await waitFor(client, 'connect_error');
     assert.match(error.message, /securely initialized/i);
+    assert.equal(error.data?.code, 'SECURITY_IP_CAPTURE_FAILED');
   } finally {
     client.disconnect();
     await new Promise((resolve) => ioServer.close(resolve));
