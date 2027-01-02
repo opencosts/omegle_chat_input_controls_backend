@@ -22,12 +22,18 @@ function createPrivateDataService(encryptionKey) {
 
   function decryptIp(encryptedIp) {
     if (!encryptionKey || !encryptedIp?.iv || !encryptedIp?.value || !encryptedIp?.tag) return null;
-    const decipher = createDecipheriv('aes-256-gcm', encryptionKey, Buffer.from(encryptedIp.iv, 'base64'));
-    decipher.setAuthTag(Buffer.from(encryptedIp.tag, 'base64'));
-    return Buffer.concat([
-      decipher.update(Buffer.from(encryptedIp.value, 'base64')),
-      decipher.final(),
-    ]).toString('utf8');
+    try {
+      const decipher = createDecipheriv('aes-256-gcm', encryptionKey, Buffer.from(encryptedIp.iv, 'base64'));
+      decipher.setAuthTag(Buffer.from(encryptedIp.tag, 'base64'));
+      return Buffer.concat([
+        decipher.update(Buffer.from(encryptedIp.value, 'base64')),
+        decipher.final(),
+      ]).toString('utf8');
+    } catch {
+      const error = new Error('Stored IP data could not be decrypted with the configured encryption key.');
+      error.code = 'IP_DECRYPTION_FAILED';
+      throw error;
+    }
   }
 
   function normalizeIp(ipAddress) {

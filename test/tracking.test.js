@@ -331,7 +331,7 @@ test('IP values are authenticated ciphertext and normalized only when valid', ()
   assert.equal(service.isPublicIp('2001:2::1'), false);
   assert.equal(service.isPublicIp('2001:20::1'), false);
   const modified = { ...encrypted, value: Buffer.alloc(24).toString('base64') };
-  assert.throws(() => service.decryptIp(modified));
+  assert.throws(() => service.decryptIp(modified), { code: 'IP_DECRYPTION_FAILED' });
 });
 
 test('security IP history is encrypted, consent-independent, session-specific, and expires within 90 days', async () => {
