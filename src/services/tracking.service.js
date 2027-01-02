@@ -31,6 +31,9 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
   const CONVERSATION_RETENTION_MS = (config.conversationRetentionDays || 90) * 24 * 60 * 60 * 1000;
   const SECURITY_IP_RETENTION_MS = (config.securityIpRetentionDays || 90) * 24 * 60 * 60 * 1000;
   const SECURITY_IP_HEARTBEAT_INTERVAL_MS = 60 * 1000;
+  const trustedProxyIps = new Set((config.trustedProxyIps || [])
+    .map((address) => privateData.normalizeIp(address).toLowerCase())
+    .filter(Boolean));
   const connectedSockets = new Map();
   const activeConversationParticipants = new Map();
   const pendingOperations = new Map();
@@ -102,7 +105,11 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
 
     const sessionId = typeof socket.id === 'string' ? socket.id : randomUUID();
     const directAddress = privateData.normalizeIp(socket.handshake.address);
-    const remoteAddress = privateData.isPublicIp(directAddress) ? directAddress : '';
+    const directAddressIsTrustedProxy = trustedProxyIps.has(directAddress.toLowerCase());
+    let remoteAddress = directAddressIsTrustedProxy
+      ? resolveForwardedAddress(socket.handshake.headers || {})
+      : directAddress;
+    if (!privateData.isPublicIp(remoteAddress)) remoteAddress = '';
     if (!privateData.isPublicIp(remoteAddress)) {
       socket.data.securityIpStored = false;
       logger?.warn?.({ userId: socket.data.guestId, sessionId },
@@ -138,6 +145,24 @@ function createTrackingService({ config, database, privateData, geoIp, logger })
     socket.data.securityIpLastSeenAt = connectedAt;
     socket.data.securityIpStored = true;
     return true;
+  }
+
+  function resolveForwardedAddress(headers) {
+    const forwardedFor = Array.isArray(headers['x-forwarded-for'])
+      ? headers['x-forwarded-for'].join(',')
+      : headers['x-forwarded-for'];
+    if (typeof forwardedFor === 'string' && forwardedFor.trim()) {
+      const chain = forwardedFor.split(',').map((value) => privateData.normalizeIp(value.trim()));
+      if (chain.some((address) => !address)) return '';
+      for (let index = chain.length - 1; index >= 0; index -= 1) {
+        const address = chain[index];
+        if (!trustedProxyIps.has(address.toLowerCase())) return address;
+      }
+      return '';
+    }
+
+    const realIp = Array.isArray(headers['x-real-ip']) ? headers['x-real-ip'][0] : headers['x-real-ip'];
+    return privateData.normalizeIp(realIp);
   }
 
   async function recordSecurityHeartbeat(socket, now = new Date()) {

@@ -399,6 +399,36 @@ test('security IP history is encrypted, consent-independent, session-specific, a
   assert.equal(database.collection('security_ip_history').documents.length, 1);
 });
 
+test('security IP capture trusts forwarded client IPs only from configured proxy peers', async () => {
+  const database = createMemoryDatabase();
+  const privateData = createPrivateDataService(Buffer.alloc(32, 10));
+  const tracking = createTrackingService({
+    config: {
+      nodeEnv: 'production',
+      securityIpRetentionDays: 90,
+      trustedProxyIps: ['127.0.0.1'],
+    },
+    database: { getDatabase: async () => database },
+    privateData,
+    geoIp: { lookup: async () => null },
+    logger: { error() {} },
+  });
+  const socket = {
+    id: 'socket-proxy-peer',
+    data: { guestId: 'guest-proxy-peer' },
+    handshake: {
+      address: '::ffff:127.0.0.1',
+      headers: {
+        'x-forwarded-for': '198.51.100.23, 10.0.0.8, 8.8.8.8',
+      },
+    },
+  };
+
+  assert.equal(await tracking.recordSecurityIp(socket), true);
+  const history = database.collection('security_ip_history').documents[0];
+  assert.equal(privateData.decryptIp(history.encryptedIp), '8.8.8.8');
+});
+
 test('stranger connection records require both users to opt in and are removed when consent is revoked', async () => {
   const database = createMemoryDatabase();
   const encryptionKey = Buffer.alloc(32, 5);

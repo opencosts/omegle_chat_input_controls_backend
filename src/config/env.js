@@ -1,4 +1,5 @@
 const { z } = require('zod');
+const net = require('node:net');
 
 const environmentSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -24,6 +25,7 @@ const environmentSchema = z.object({
   MONGODB_DATABASE: z.string().default('stranger_chat'),
   IP_ENCRYPTION_KEY: z.string().default(''),
   GEOIP_DB_PATH: z.string().default(''),
+  TRUSTED_PROXY_IPS: z.string().default('127.0.0.1,::1'),
 });
 
 function loadConfig(environment = process.env) {
@@ -36,6 +38,13 @@ function loadConfig(environment = process.env) {
   }
 
   const config = parsed.data;
+  const trustedProxyIps = config.TRUSTED_PROXY_IPS
+    .split(',')
+    .map((address) => address.trim())
+    .filter(Boolean);
+  if (trustedProxyIps.some((address) => net.isIP(address) === 0)) {
+    throw new Error('TRUSTED_PROXY_IPS must contain comma-separated IPv4 or IPv6 addresses.');
+  }
   const turnUrls = config.TURN_URLS
     .split(',')
     .map((url) => url.trim())
@@ -81,6 +90,7 @@ function loadConfig(environment = process.env) {
       ? Buffer.from(config.IP_ENCRYPTION_KEY, 'base64')
       : null,
     geoIpDbPath: config.GEOIP_DB_PATH,
+    trustedProxyIps,
     trackingConfigured: Boolean(databaseConfigured && config.IP_ENCRYPTION_KEY),
     securityIpLoggingConfigured: Boolean(databaseConfigured && config.IP_ENCRYPTION_KEY),
     adminAuthConfigured: databaseConfigured,

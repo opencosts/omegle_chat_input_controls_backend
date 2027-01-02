@@ -18,6 +18,7 @@ test('environment config applies safe defaults and ignores legacy Redis settings
   assert.equal(config.identifiableRetentionDays, 30);
   assert.equal(config.conversationRetentionDays, 90);
   assert.equal(config.securityIpRetentionDays, 90);
+  assert.deepEqual(config.trustedProxyIps, ['127.0.0.1', '::1']);
   assert.throws(() => loadConfig({ NODE_ENV: 'test' }), /JWT_SECRET/);
   const configWithLegacySetting = loadConfig({
     NODE_ENV: 'test',
@@ -55,6 +56,11 @@ test('environment config applies safe defaults and ignores legacy Redis settings
     JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
     SECURITY_IP_RETENTION_DAYS: '91',
   }), /SECURITY_IP_RETENTION_DAYS/);
+  assert.throws(() => loadConfig({
+    NODE_ENV: 'test',
+    JWT_SECRET: 'a-valid-test-secret-with-at-least-32-characters',
+    TRUSTED_PROXY_IPS: 'not-an-ip',
+  }), /TRUSTED_PROXY_IPS/);
   const mysqlService = createDatabaseService(mysqlConfig);
   assert.equal(mysqlService.configured, true);
   assert.equal(createDatabaseService(config).configured, false);
